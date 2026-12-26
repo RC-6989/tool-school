@@ -28,15 +28,15 @@ def save(path, value):
 
 def archive(path):
     """Keep prior measurements and reports together by evaluation digest."""
-    md = path.with_suffix(".md")
+    reports = [path.with_suffix(ext) for ext in (".md", ".html")]
     if not path.exists():
-        if md.exists():
+        if any(p.exists() for p in reports):
             raise ValueError("orphaned report; use a fresh workspace")
         return
     old = read(path)
     verify_result(old)
     previous = path.with_name(f"{path.stem}-{old['sha256']}")
-    for src in (path, md):
+    for src in (path, *reports):
         if src.exists():
             dst = previous.with_suffix(src.suffix)
             if dst.is_symlink() or (dst.exists() and dst.read_bytes() != src.read_bytes()):

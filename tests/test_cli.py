@@ -144,3 +144,50 @@ class WorkflowTests(unittest.TestCase):
             self.invoke("evaluate", "--fixture", "--predictions", PREDICTIONS)
             self.invoke("report", "--fixture")
         self.assertEqual(len(list(self.work.glob("fixture-heldout-*.md"))), 1)
+
+    def test_explorer_is_standalone_and_escapes_predictions(self):
+        self.prepare()
+        predictions = cli.read(Path(PREDICTIONS))
+        predictions["How long is the film Blaze?"]["base"] = '</pre><script>alert("bad")</script>'
+        path = self.work / "custom.json"
+        path.write_text(json.dumps(predictions))
+        self.invoke("evaluate", "--fixture", "--predictions", str(path))
+        self.invoke("report", "--fixture", "--html")
+        html = (self.work / "fixture-heldout.html").read_text()
+        for marker in ("Scripted fixtures", "Wrong arguments", "screening: expected 63, got 31",
+                       "Prompt &amp; tool schemas", "Stress test", "20 matched pairs", "Invalid JSON",
+                       "default-src 'none'", "&lt;script&gt;alert", "cinema-3"):
+            self.assertIn(marker, html)
+        self.assertEqual(html.count("<article "), 6)
+        self.assertEqual(html.count("<script>"), 1)
+        self.assertNotIn("src=", html)
+        self.invoke("evaluate", "--fixture", "--predictions", PREDICTIONS)
+        self.assertFalse((self.work / "fixture-heldout.html").exists())
+        self.assertEqual(len(list(self.work.glob("fixture-heldout-*.html"))), 1)
+
+    def test_probe_cli_is_reproducible_and_verified(self):
+        self.prepare()
+        first = self.invoke("probe")
+        self.assertEqual(self.invoke("probe"), first)
+        self.assertEqual(len(json.loads(first)["cases"]), 20)
+        path = self.work / "manifest.json"
+        manifest = cli.read(path)
+        manifest["heldout"] = manifest["train"]
+        path.write_text(json.dumps(manifest))
+        with self.assertRaises(ValueError):
+            self.invoke("probe")
+
+    def test_validation_explorer_excludes_heldout_probes_in_model_mode(self):
+        self.prepare()
+
+        def load(output, fingerprint):
+            return (lambda messages, adapter: "{}"), {"fingerprint": fingerprint}
+
+        with patch.object(model, "load", side_effect=load):
+            self.invoke("evaluate", "--split", "validation")
+        self.invoke("report", "--split", "validation", "--html")
+        html = (self.work / "model-validation.html").read_text()
+        self.assertIn("Model inference", html)
+        self.assertIn("weather-0", html)
+        self.assertNotIn("Stress test", html)
+        self.assertNotIn("seats_left", html)

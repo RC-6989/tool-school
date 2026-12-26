@@ -11,7 +11,7 @@ scripted strings OR frozen model ± adapter → paired predictions
                                              ↓
                               parse → validate → fixture lookup
                                              ↓
-                              per-row JSON → Markdown report
+                              per-row JSON → verified Markdown or HTML
 ```
 
 The [CLI](../tool_school/cli.py) owns persistence. The [data module](../tool_school/data.py) enforces a versioned, closed JSON Schema profile and resolves exact calls in memory. There is no shell, dynamic function dispatch, code evaluation or live API executor. Model loading is a separate, optional operation.
@@ -32,4 +32,10 @@ The [CLI](../tool_school/cli.py) owns persistence. The [data module](../tool_sch
 
 No repair or extraction is attempted. Duplicate keys, nonfinite numbers, prose and extra JSON values fail parsing. Unknown tools and invalid fields fail validation. A valid call with no response fixture fails execution. A wrong call returning the same value still fails. Each result retains the raw text, any actual response, elapsed prediction time and error. Numerators and denominators are pooled across examples and also grouped by family. A 0/0 entry means no applicable cases.
 
-Timing uses wall-clock milliseconds around prediction, excluding setup and scoring. The first arm alternates by row, starting with the base. There is no warmup or repeated sampling, so means are descriptive and sensitive to caching. Failed generations also contribute time. Reports check the evaluation checksum, compare the saved examples with the requested partition and replay the raw predictions against the mocks. Recomputed scores must match at both row and summary level. Markdown reports show the paired cases. Use the JSON for further analysis.
+Timing uses wall-clock milliseconds around prediction, excluding setup and scoring. The first arm alternates by row, starting with the base. There is no warmup or repeated sampling, so means are descriptive and sensitive to caching. Failed generations also contribute time. Reports check the evaluation checksum, compare the saved examples with the requested partition and replay the raw predictions against the mocks. Recomputed scores must match at both row and summary level. The [HTML explorer](../tool_school/explorer.py) and Markdown renderer both use verified records. The HTML view reconstructs the pre-tokenization messages from the fingerprinted service snapshot and request. It escapes arbitrary outputs, embeds its own CSS and JavaScript and needs no server. Tool calls are formatted for readability. Expand Raw output to see the exact string. Safeguard reports like their source data.
+
+## Failure analysis
+
+The scorecard counts one [outcome](../tool_school/diagnostics.py) per prediction. An inference exception, parse failure, schema rejection or mock lookup failure takes priority. Otherwise a valid action can still choose the wrong tool, supply wrong arguments, miss a call, call unnecessarily or abstain for the wrong reason. Each arm’s counts sum to the number of evaluated requests. The default case highlights a wrong argument if present, then prioritizes cases where one arm succeeds. This display order does not change scoring.
+
+The separate [argument-swap probe](probe.md) deliberately uses reviewed answers across all partitions to check the scorer. Run it via `python3 -m tool_school probe` after checking the manifest. Fixture HTML includes the same diagnostics under Stress test. Model reports exclude this panel so validation review does not expose held-out probes. Never use probe examples as training inputs or tuning feedback.

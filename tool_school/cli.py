@@ -1,9 +1,10 @@
 """Filesystem workflow. All artifacts stay under the selected workspace."""
 import argparse
+import json
 import sys
 from pathlib import Path
 
-from . import data, evaluation, model, prompts, report
+from . import data, diagnostics, evaluation, explorer, model, prompts, report
 from .artifacts import apply_receipt, archive, digest, read, save, seal, verified_examples, verify_result
 
 
@@ -18,6 +19,7 @@ def parser():
     subs.add_parser("inspect", help="print examples and review hashes")
     subs.add_parser("review", help="apply content-bound approvals").add_argument("approvals", type=Path)
     subs.add_parser("check", help="verify all reviews and family assignments")
+    subs.add_parser("probe", help="emit a deterministic all-family argument-swap audit as JSON")
     train = subs.add_parser("train", help="fit an adapter on verified pairs")
     train.add_argument("--config", type=Path, default=Path("configs/default.json"))
     for name, description in (("evaluate", "score paired calls and abstentions"),
@@ -27,6 +29,8 @@ def parser():
         sub.add_argument("--fixture", action="store_true", help="select scripted predictions")
         if name == "evaluate":
             sub.add_argument("--predictions", type=Path, help="fixture strings by question")
+        else:
+            sub.add_argument("--html", action="store_true", help="write a standalone interactive report")
     return root
 
 
@@ -88,6 +92,9 @@ def run(args):
         return save(plan, proposed)
     manifest = read(plan)
     data.verify(services, rows, manifest)
+    if cmd == "probe":
+        print(json.dumps(diagnostics.probe(services, rows, manifest), sort_keys=True, indent=2))
+        return
     if cmd == "check":
         print(f"{len(rows)} approved examples")
         for key in ("train", "validation", "heldout"):
@@ -104,7 +111,7 @@ def run(args):
     mode = "fixture" if args.fixture else "model"
     prefix = work / f"{mode}-{args.split}"
     path = prefix.with_suffix(".json")
-    if path.is_symlink() or prefix.with_suffix(".md").is_symlink():
+    if any(prefix.with_suffix(ext).is_symlink() for ext in (".json", ".md", ".html")):
         raise ValueError("evaluation artifacts must not be symbolic links")
     if cmd == "report":
         if not path.is_file():
@@ -115,11 +122,17 @@ def run(args):
             raise ValueError("stale or mismatched report input; evaluate again")
         verify_result(result)
         evaluation.verify_scores(services, rows, manifest[args.split], result)
-        md = prefix.with_suffix(".md")
-        rendered = report.render(result)
-        if md.exists() and md.read_text(encoding="utf8") != rendered:
+        if result["manifest"] != manifest:
+            raise ValueError("report split no longer matches the manifest")
+        destination = prefix.with_suffix(".html" if args.html else ".md")
+        if args.html:
+            audit = diagnostics.probe(services, rows, manifest) if args.fixture else None
+            rendered = explorer.render(result, services, audit)
+        else:
+            rendered = report.render(result)
+        if destination.exists() and destination.read_text(encoding="utf8") != rendered:
             raise ValueError("report already exists with different content; preserve it before rendering")
-        return save(md, rendered)
+        return save(destination, rendered)
     if args.fixture:
         predictions_path = args.predictions or Path("samples/predictions.json")
         if predictions_path.resolve() == path.resolve():

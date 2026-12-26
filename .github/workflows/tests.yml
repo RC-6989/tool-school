@@ -28,4 +28,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python3 -S -m unittest discover -s tests -v
       - run: sh scripts/demo.sh
-      - run: test -s runs/demo/fixture-heldout.md
+      - run: test -s runs/demo/fixture-heldout.md && test -s runs/demo/fixture-heldout.html
+      - run: python3 -S -m tool_school probe > runs/demo/probe.json

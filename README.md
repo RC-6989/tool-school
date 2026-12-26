@@ -1,47 +1,49 @@
 # Tool School
 
-**Can a compact model learn to use an API it never saw during fine-tuning?**
+**A tool call can pass validation, execute successfully, and still answer the wrong question.**
 
-Tool School is a small Python workbench for ML engineers, students and API authors. Write a tool description, a constrained JSON Schema and deterministic local responses. Generate and review examples, train a LoRA adapter, then compare it with the frozen model on an entire service family excluded from training.
+Ask for seats at screening **63** and a call for screening **31** returns a perfectly valid number. Tool School traces that mistake from the proposed JSON to the mock response. It also lets you test a harder question: can a small language model use a whole API family excluded from fine-tuning?
 
-A random row split can put the same endpoints on both sides of the experiment. Here the default training set covers transit, library and parcel services. Weather is reserved for validation. Cinema stays out of both sets. At inference time both systems receive the cinema tool definitions and the same request.
+[Run the demo](#run-the-demo) · [Inspect the experiment](docs/probe.md) · [Train a LoRA adapter](#train-and-evaluate-a-real-adapter) · [Architecture](docs/architecture.md)
 
-**Experiment status** — The offline demo uses scripted predictions. No trained adapter, measured model scores or evidence of improvement ships with this project. The [Hugging Face Agents Course](https://huggingface.co/learn/agents-course/bonus-unit1/fine-tuning) covers prior work on fine-tuning for tool use. Tool School focuses on reusable data preparation and service-level evaluation.
+[![Tool School browser report showing two valid calls for different cinema screenings. Only the call for screening 63 answers the question. Scripted predictions, no model run.](docs/assets/cinema.png)](#run-the-demo)
 
-[Data card and extension guide](docs/data.md) · [Model card](docs/model.md) · [Architecture and metrics](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
+## Run the demo
 
-## Quickstart without a model
-
-Use Python 3.9+ and a POSIX shell. From a fresh terminal, clone once or start in your existing checkout. No package installation, GPU, credentials, paid API or model files are needed after checkout.
+From this checkout, use Python 3.9+ and a POSIX shell. No install, GPU, account, server or model download is required.
 
 ```sh
-git clone https://github.com/RC-6989/tool-school.git
-cd tool-school
-python3 -S -m unittest discover -s tests -v
 sh scripts/demo.sh
-cat runs/demo/fixture-heldout.md
 ```
 
-The optional ML smoke test skips when its libraries are absent. The demo prints these key lines, interspersed with artifact paths.
+Open **`runs/demo/fixture-heldout.html`** in your browser. On macOS run `open runs/demo/fixture-heldout.html`. The report is one self-contained file with no external assets. It uses local JavaScript for navigation.
 
-```text
-30 approved examples
-train transit, library, parcel
-validation weather
-heldout cinema
-FIXTURE: scripted predictions only, no model inference
-base task success 3/6
-adapter task success 4/6
+1. **Cases** opens on screening 63. Both calls are valid. Compare the mock results (15 versus 8), then expand **Raw output** and **Prompt & tool schemas** to trace each decision.
+2. Filter to **Any failure**. Try the film runtime question for malformed JSON, or the request with no screening number for a missed clarification.
+3. **Scorecard** separates tool choice, argument accuracy, abstention, validation and task success. **Stress test** shows how the scorer handles deliberate mistakes across all five families.
+
+**The two demo columns use [scripted predictions](samples/predictions.json).** The terminal prints 3/6 and 4/6 because the scripts contain different mistakes. No model ran. The repository makes no claim about LoRA improvement.
+
+## What the checks establish
+
+| Check | Evidence | Limit |
+| --- | --- | --- |
+| Family separation | 18 training examples from transit, library and parcel. Six validation examples from weather. All six cinema requests stay held out. | This controls adapter exposure. Base pretraining exposure is unknown. |
+| Scorer behavior | All 20 reviewed calls and all 20 single-argument swaps validated and executed. Only the 20 originals passed the task check. | Swaps deliberately use executable alternatives. This tests the evaluator, not model quality. |
+| Model generalization | A pinned Transformers/PEFT recipe compares the same base with LoRA disabled and enabled. | Real training and paired inference remain unmeasured. |
+
+Reproduce the [argument-swap experiment](docs/probe.md) after the demo. The JSON includes each control, its mutation, the two mock results and counts by family. Run the offline suite separately.
+
+```sh
+python3 -m tool_school probe > runs/demo/probe.json
+python3 -S -m unittest discover -s tests -v
 ```
 
-Those counts come from [scripted strings](samples/predictions.json) with deliberate mistakes. For example, for “Count unsold seats at screening 63,” both predictions are valid calls. Only one answers the question.
+## How it works
 
-| Scripted base | Scripted adapter |
-| --- | --- |
-| `{"tool":"seats_left","arguments":{"screening":63}}` | `{"tool":"seats_left","arguments":{"screening":31}}` |
-| Valid · mock returns 15 · pass | Valid · mock returns 8 · wrong arguments |
+Tool School is a Python workbench for API authors and ML engineers. A random row split can expose the same endpoint in training and testing. Tool School groups related endpoints into families, then gives both predictors only the current tool definitions and the request at inference. The [Hugging Face Agents Course](https://huggingface.co/learn/agents-course/bonus-unit1/fine-tuning) covers prior work on fine-tuning for tool use. This project focuses on reusable data preparation, family-level holdouts and inspectable scoring.
 
-The [cinema fixture](services/cinema.json) supplies both responses. The generated Markdown includes all six side-by-side cases with source hashes, approvals, validation, outcomes and errors. The adjacent JSON contains machine-readable results. Fixture latency measures dictionary lookup.
+[Data card and extension guide](docs/data.md) · [Model card](docs/model.md) · [Scoring definitions](docs/architecture.md#scoring) · [Contributing](CONTRIBUTING.md)
 
 ## Run the pipeline one step at a time
 
@@ -56,14 +58,15 @@ python3 -m tool_school split --seed 42
 python3 -m tool_school check
 python3 -m tool_school evaluate --fixture
 python3 -m tool_school report --fixture
+python3 -m tool_school report --fixture --html
 ```
 
 1. **Import** validates and snapshots five versioned services. Each exposes two tools and a local lookup table.
 2. **Generate** renders 20 calls, five ambiguous requests and five general questions. **Inspect** prints row hashes and examples. **Review** matches the included AI review against the exact pending rows. Changed content needs fresh review. See [adding a service](docs/data.md#add-a-service).
 3. **Split** writes a seeded manifest for 18 training, six validation and six held-out rows. **Check** rebuilds the examples and partitions. Incomplete reviews, edited rows and reassigned families fail verification.
-4. **Evaluate** scores both arms and saves raw predictions. **Report** creates a Markdown comparison. Use `--split validation` on both commands for weather. The included predictions cover all five families. For a custom family supply `--fixture --predictions path/to/file.json` during evaluation, following the sample question-to-string mapping.
+4. **Evaluate** scores both arms and saves raw predictions. **Report** writes Markdown by default and an interactive report with `--html`. Use `--split validation` on both commands for weather. The included predictions cover all five families. For a custom family supply `--fixture --predictions path/to/file.json` during evaluation, following the sample question-to-string mapping.
 
-The default workspace is `runs/demo/`. For a different experiment put `--work runs/experiment-2` **before each subcommand**, starting with import. For the shell demo use `TOOL_SCHOOL_WORK=runs/experiment-2 sh scripts/demo.sh`. Use a fresh directory for changed inputs or training recipes. Repeating evaluation archives the previous JSON and Markdown under filenames containing the previous evaluation hash. Repeated imports and generation preserve unchanged inputs and approvals. Keep run directories private.
+The default workspace is `runs/demo/`. For a different experiment put `--work runs/experiment-2` **before each subcommand**, starting with import. For the shell demo use `TOOL_SCHOOL_WORK=runs/experiment-2 sh scripts/demo.sh`. Use a fresh directory for changed inputs or training recipes. Repeating evaluation archives the previous JSON, Markdown and HTML under filenames containing the previous evaluation hash. Repeated imports and generation preserve unchanged inputs and approvals. Keep run directories private.
 
 ## Train and evaluate a real adapter
 
@@ -83,6 +86,7 @@ python3 -m tool_school report --split validation
 # Freeze the recipe before measuring the unseen family.
 python3 -m tool_school evaluate
 python3 -m tool_school report
+python3 -m tool_school report --html
 cat runs/demo/model-heldout.md
 ```
 

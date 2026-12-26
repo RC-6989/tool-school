@@ -9,3 +9,5 @@ school split --seed 42
 school check
 school evaluate --fixture
 school report --fixture
+school report --fixture --html
+printf '\nOpen %s/fixture-heldout.html in your browser.\n' "${TOOL_SCHOOL_WORK:-runs/demo}"
