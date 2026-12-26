@@ -4,9 +4,9 @@
 
 Ask for seats at screening **63** and a call for screening **31** returns a perfectly valid number. Tool School traces that mistake from the proposed JSON to the mock response. It also lets you test a harder question: can a small language model use a whole API family excluded from fine-tuning?
 
-[Run the demo](#run-the-demo) · [Inspect the experiment](docs/probe.md) · [Train a LoRA adapter](#train-and-evaluate-a-real-adapter) · [Architecture](docs/architecture.md)
+[Open the live demo](https://rohitchavali.com/tool-school) · [Run locally](#run-the-demo) · [Inspect the experiment](docs/probe.md) · [Train a LoRA adapter](#train-and-evaluate-a-real-adapter) · [Architecture](docs/architecture.md)
 
-[![Tool School browser report showing two valid calls for different cinema screenings. Only the call for screening 63 answers the question. Scripted predictions, no model run.](docs/assets/cinema.png)](#run-the-demo)
+[![Tool School browser report showing two valid calls for different cinema screenings. Only the call for screening 63 answers the question. Scripted predictions, no model run.](docs/assets/cinema.png)](https://rohitchavali.com/tool-school)
 
 ## Run the demo
 
