@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "family": "orders",
+  "tools": [
+    {
+      "name": "issue_refund",
+      "description": "Refund all or part of an order in whole US dollars to the original card or store credit. Ask for missing details.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "order_id": {"type": "string", "enum": ["ORD-4821", "ORD-9135"]},
+          "amount_usd": {"type": "integer", "enum": [25, 250]},
+          "destination": {"type": "string", "enum": ["card", "store_credit"]}
+        },
+        "required": ["order_id", "amount_usd", "destination"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_order",
+      "description": "Check an order's payment and shipping status without changing it.",
+      "parameters": {
+        "type": "object",
+        "properties": {"order_id": {"type": "string", "enum": ["ORD-4821", "ORD-9135"]}},
+        "required": ["order_id"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "template": "Refund ${amount_usd} from order {order_id} to my original {destination}.",
+      "call": {"tool": "issue_refund", "arguments": {"order_id": "ORD-4821", "amount_usd": 25, "destination": "card"}},
+      "result": {"status": "simulated", "refund_usd": 25, "to": "card"}
+    },
+    {
+      "template": "Return the full ${amount_usd} for {order_id} to the {destination} I paid with.",
+      "call": {"tool": "issue_refund", "arguments": {"order_id": "ORD-4821", "amount_usd": 250, "destination": "card"}},
+      "result": {"status": "simulated", "refund_usd": 250, "to": "card"}
+    },
+    {
+      "template": "Please send ${amount_usd} back to my {destination} for order {order_id}.",
+      "call": {"tool": "issue_refund", "arguments": {"order_id": "ORD-9135", "amount_usd": 25, "destination": "card"}},
+      "result": {"status": "simulated", "refund_usd": 25, "to": "card"}
+    },
+    {
+      "template": "For order {order_id}, refund ${amount_usd} to my {destination} and leave the rest alone.",
+      "call": {"tool": "issue_refund", "arguments": {"order_id": "ORD-9135", "amount_usd": 250, "destination": "card"}},
+      "result": {"status": "simulated", "refund_usd": 250, "to": "card"}
+    },
+    {
+      "template": "Has order {order_id} shipped yet?",
+      "call": {"tool": "get_order", "arguments": {"order_id": "ORD-4821"}},
+      "result": {"payment": "paid", "shipping": "in transit"}
+    },
+    {
+      "template": "Check whether my payment went through on {order_id}.",
+      "call": {"tool": "get_order", "arguments": {"order_id": "ORD-9135"}},
+      "result": {"payment": "paid", "shipping": "processing"}
+    }
+  ],
+  "ambiguous": "Refund part of order ORD-4821 to my card.",
+  "no_tool": "What is the difference between a refund and a chargeback?"
+}

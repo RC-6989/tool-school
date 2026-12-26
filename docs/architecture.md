@@ -39,3 +39,11 @@ Timing uses wall-clock milliseconds around prediction, excluding setup and scori
 The scorecard counts one [outcome](../tool_school/diagnostics.py) per prediction. An inference exception, parse failure, schema rejection or mock lookup failure takes priority. Otherwise a valid action can still choose the wrong tool, supply wrong arguments, miss a call, call unnecessarily or abstain for the wrong reason. Each arm’s counts sum to the number of evaluated requests. The default case highlights a wrong argument if present, then prioritizes cases where one arm succeeds. This display order does not change scoring.
 
 The separate [argument-swap probe](probe.md) deliberately uses reviewed answers across all partitions to check the scorer. Run it via `python3 -m tool_school probe` after checking the manifest. Fixture HTML includes the same diagnostics under Stress test. Model reports exclude this panel so validation review does not expose held-out probes. Never use probe examples as training inputs or tuning feedback.
+
+## Testing a proposed call
+
+The call tester runs a [JavaScript implementation of the scoring rules](../tool_school/web/scorer.js) on the displayed case. It never executes a supplied function name. The service definition and response table are embedded in the HTML. Local changes leave the original comparison and its checksum untouched. The browser rejects integer arguments outside the JavaScript safe integer range. [Parity tests](../tests/test_browser_scorer.py) use Node.js when available to compare browser and Python outcomes.
+
+## External comparisons
+
+`export` emits a list of case IDs and chat messages for the selected partition. Collect one raw string per arm for every ID and use `evaluate --external --predictions responses.json`, followed by `report --external --html`. Add `--split validation` to all three commands for validation. The [external predictor](../tool_school/external.py) joins responses by case ID and matches complete prompts during replay. External runs store the response file’s content hash and use a separate filename prefix. The caller is responsible for recording the inference environment and ensuring both systems received the exported prompts.

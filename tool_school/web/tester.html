@@ -1,0 +1,48 @@
+<section class="lab">
+  <div class="intro">
+    <div>
+      <h1>Test an AI tool call</h1>
+      <p>Edit the proposed action and run it against a simulated API to see if it matches the request.</p>
+    </div>
+    <div class="local"><span></span>Runs in your browser</div>
+  </div>
+  <section class="request">
+    <div class="pair">
+      <div class="cap" id="service-label"></div>
+      <div class="controls">
+        <button id="prev" aria-label="Previous test case">←</button>
+        <select id="example" aria-label="Choose a test case"></select>
+        <button id="next" aria-label="Next test case">→</button>
+      </div>
+    </div>
+    <h2 id="request-text"></h2>
+  </section>
+  <div class="bench">
+    <section class="input-panel">
+      <div class="pair bar">
+        <h3><span class="braces">{ }</span> Proposed call</h3>
+        <select id="preset" aria-label="Load a proposed call"></select>
+      </div>
+      <div class="editor">
+        <pre aria-hidden="true" id="gutter"></pre>
+        <pre aria-hidden="true" id="highlight"></pre>
+        <textarea aria-label="Proposed tool call JSON" id="raw" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"></textarea>
+      </div>
+      <div class="pair editor-actions">
+        <button id="reset">Reset</button>
+        <button id="run"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1 L11 6 L2 11Z" fill="currentColor"/></svg>Run test <kbd>Ctrl ↵</kbd></button>
+      </div>
+    </section>
+    <section class="output-panel">
+      <div class="pair bar"><h3>Evaluation</h3><span id="verdict" role="status"></span></div>
+      <div id="checks"></div>
+      <div id="explain"><div id="message"></div><button id="fix">Load expected call →</button></div>
+    </section>
+  </div>
+  <div class="under">
+    <span id="guidance"></span>
+    <button id="copy-prompt">Copy prompt for a model</button>
+  </div>
+  <details class="reference"><summary>Available tools and input requirements</summary><div id="contract"></div></details>
+  <details class="reference"><summary>Expected output and simulation details</summary><pre id="inspect"></pre></details>
+</section>

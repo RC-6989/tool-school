@@ -10,7 +10,7 @@ The CLI uses [reviewed synthetic examples](data.md). The tokenizer and model sha
 
 ## Running a real experiment
 
-Use a fresh Python 3.11 environment on Linux or macOS. Prepare the default work directory through the split step in the [quickstart](../README.md). The following optional commands install packages and permit the Hugging Face Hub to fetch public model files. Skip creation of hub.json and use configs/default.json instead when the exact revision is already cached.
+Use a fresh Python 3.11 environment on Linux or macOS. Run `sh scripts/demo.sh` without arguments from the repository root to prepare the five-service dataset in `runs/demo/`. The following optional commands install packages and permit the Hugging Face Hub to fetch public model files. Skip creation of hub.json and use configs/default.json instead when the exact revision is already cached.
 
 ```sh
 python3 -m venv .venv
@@ -50,3 +50,14 @@ After each successful prediction the returned metadata includes `inference_peak_
 Run only trusted local experiments. Hashes detect accidental changes and cannot authenticate an untrusted adapter directory. Loading uses Transformers built-ins and safetensors. Changing the model requires a compatible causal architecture with q_proj and v_proj, a context limit, a single chat template and EOS matching the assistant turn terminator. Check the model license and tokenizer behavior before switching.
 
 The tiny templated corpus can overfit. Unseen means excluded from adapter training by family. The base model's pretraining exposure is unknown. Correct mock execution does not establish safe or reliable real-world tool use. Keep all calls inside the evaluator. Measure both systems with the same split and inspect denominators and failures before drawing conclusions.
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Missing files or stale manifest | Run `check` in the workspace used for generation. Use a fresh directory if inputs changed. |
+| Approval mismatch | Use generation seed 42 with the original services or inspect and review changed examples. |
+| Missing predictions | Supply both responses for each case in the selected partition. |
+| Missing adapter metadata | Use `--fixture` for both demo commands, `--external` for replay or train an adapter in this workspace. |
+| Model unavailable or CUDA error | Check the pinned cache, optional requirements and device. Use CPU if CUDA is unavailable. |
+| Context budget exceeded | Shorten the tool descriptions or increase `max_tokens` within the model’s context limit. Reserve room for `max_new_tokens`. |

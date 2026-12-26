@@ -191,3 +191,45 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("weather-0", html)
         self.assertNotIn("Stress test", html)
         self.assertNotIn("seats_left", html)
+
+    def test_external_replay_separate_from_fixture_and_model(self):
+        self.prepare()
+        prompts = json.loads(self.invoke("export"))
+        self.assertEqual(len(prompts), 6)
+        responses = {case["id"]: {"base": "invalid", "adapter": '{"abstain":"no_tool"}'}
+                     for case in prompts}
+        path = self.work / "outputs.json"
+        path.write_text(json.dumps(responses))
+        with patch.object(model, "load") as loader:
+            self.invoke("evaluate", "--external", "--predictions", str(path))
+            loader.assert_not_called()
+        for options in [[], ["--html"]]:
+            self.invoke("report", "--external", *options)
+        run = cli.read(self.work / "external-heldout.json")
+        self.assertEqual(run["overall"]["base"]["schema_valid"]["correct"], 0)
+        self.assertEqual(run["overall"]["adapter"]["task_success"]["correct"], 1)
+        self.assertEqual(run["metadata"]["responses_sha256"], cli.digest(responses))
+        html = (self.work / "external-heldout.html").read_text()
+        self.assertIn("Imported outputs", html)
+        self.assertNotIn("Model inference", html)
+        self.assertFalse((self.work / "model-heldout.json").exists())
+        self.assertFalse((self.work / "fixture-heldout.json").exists())
+
+    def test_support_benchmark(self):
+        self.work = self.work / "support"
+        folder = ROOT / "samples/support"
+        self.invoke("import", str(ROOT / "services"), str(folder / "services"))
+        self.invoke("generate")
+        self.invoke("review", APPROVALS)
+        with self.assertRaises(ValueError):
+            self.invoke("split", "--seed", "7")
+        self.invoke("review", str(folder / "approvals.json"))
+        self.invoke("split", "--seed", "7")
+        self.assertIn("heldout orders", self.invoke("check"))
+        self.invoke("evaluate", "--fixture", "--predictions", str(folder / "predictions.json"))
+        self.invoke("report", "--fixture", "--html")
+        html = (self.work / "fixture-heldout.html").read_text()
+        self.assertIn("Refund $25 from order ORD-4821", html)
+        self.assertIn("amount_usd: expected 25, got 250", html)
+        self.assertEqual(len(json.loads(self.invoke("export"))), 8)
+        self.assertEqual(len(json.loads(self.invoke("probe"))["cases"]), 26)

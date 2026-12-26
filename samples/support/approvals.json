@@ -1,0 +1,13 @@
+{
+  "approved": {
+    "orders-0": "2e0d1f976239713c3bb81fff44590e0ca1ae6883497087e7acec1f891e7ecb35",
+    "orders-1": "6b2a11d630db9ebe82c21f1623a5b1776c3e2921fb5d4c53d342ff17fe63aa00",
+    "orders-2": "e2dbd42412ca253a56206e7ea718d8232e5d97f188be6977d01bd53671229a0c",
+    "orders-3": "7a2b0552edd9a7d7a960047a685829e5fbe52eec0abfcffbcef7560698c9adda",
+    "orders-4": "b9dd76edfb0de9cc63aba3fa798506ee2aed527b39d38701d5339293c5ef5fd0",
+    "orders-5": "b41e458c619b5fd2501e33163613c2b7dfe994e9b8f76fcbab387b14e8ee62a5",
+    "orders-6": "58afd573ef0eb725c6e4f0e4e0c8274fb783f1e5d62090ae0a7c4067845674db",
+    "orders-7": "01068862f06f1d6fe1908097a2c3672ba578e072563a0a18a862922b718042ac"
+  },
+  "reviewer": "OpenAI Codex (AI review of synthetic examples)"
+}

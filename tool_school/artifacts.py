@@ -86,5 +86,8 @@ def verify_result(result):
     if result["mode"] == "fixture":
         if set(meta) != {"predictions_sha256"}:
             raise ValueError("expected scripted prediction provenance")
+    elif result["mode"] == "external":
+        if set(meta) != {"responses_sha256"}:
+            raise ValueError("expected external response provenance")
     elif result["mode"] != "model" or meta.get("fingerprint") != result["fingerprint"]:
         raise ValueError("missing matching model provenance")

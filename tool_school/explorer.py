@@ -25,7 +25,7 @@ def status(result):
     return "pass" if result["metrics"]["task_success"] else "fail"
 
 
-def card(record, arm):
+def card(record, arm, index):
     result = record[arm]
     valid = result["metrics"]["schema_valid"]
     state = status(result)
@@ -67,7 +67,8 @@ def card(record, arm):
     <div class="pair line">Schema validation <strong class="{tone}">{validation}</strong></div>
     <div class="pair line">Mock result <code>{execution}</code></div>
     <div class="note {state}">{explanation}</div>
-    <details><summary>Raw output</summary><pre>{raw}</pre></details></section>"""
+    <details><summary>Raw output</summary><pre>{raw}</pre></details>
+    <button class="replay" data-test="{index}" data-arm="{ARMS.index(arm)}">Edit in tester →</button></section>"""
 
 
 def case(record, service, index):
@@ -83,7 +84,7 @@ def case(record, service, index):
     <div class="eyebrow">{escape(row['id'])} &nbsp; / &nbsp; {KINDS[row['kind']]}</div>
     <h2>{escape(row['question'])}</h2>
     <div class="expected">Expected <code>{expected}</code></div>
-    <div class="grid">{''.join(card(record, a) for a in ARMS)}</div>
+    <div class="grid">{''.join(card(record, a, index) for a in ARMS)}</div>
     <details class="trace"><summary>Prompt &amp; tool schemas</summary>
     <h4>Chat messages before tokenization</h4><pre>{code(prompt)}</pre>
     <h4>Available tools</h4><pre>{code(service['tools'])}</pre></details>
@@ -127,6 +128,8 @@ def scorecard(run):
                    [[name, *(f'{counts[a][name]}/{len(run["records"])}' for a in ARMS)] for name in names])
     note = ("Times measure fixture lookup. The scripted differences have no predictive meaning."
             if run["mode"] == "fixture" else "Times include decoding without warm-up. Order alternates by row.")
+    if run["mode"] == "external":
+        note = "Times measure replay of supplied outputs. Their source is unverified."
     return f"""<h2>Per-family scores</h2>{scores}
     <p>Tool and arguments use call requests. Abstention requires the right reason.
     Schema and task cover every request. {note}</p>
@@ -161,10 +164,18 @@ def render(run, services, audit=None):
     manifest = run["manifest"]
     label = "Scripted fixtures · No model run" if fake else "Model inference"
     title = ", ".join(manifest[run["split"]]).title()
+    if run["mode"] == "external":
+        label = "Imported outputs · Unverified origin"
     split = "Held-out" if run["split"] == "heldout" else "Validation"
     rail = "".join(picker(r, i) for i, r in enumerate(records))
     cases = "".join(case(r, services[r["example"]["family"]], i) for i, r in enumerate(records))
-    panels = {"Cases": f"""
+    panels = {"Call tester": (WEB / "tester.html").read_text(encoding="utf8"),
+              "Compare runs": f"""
+    <div class="intro"><div><h1>Compare runs</h1>
+    <p>{escape(title)} · {split} service · {label}. Edits in the tester stay separate.</p></div>
+    <button id="download">Export prompts ↓</button></div>
+    <div class="runstrip">{''.join(f'<b>{a.title()} · {run["overall"][a]["task_success"]["correct"]}/{len(records)} passed</b>' for a in ARMS)}
+    <button id="to-scores">View scorecard →</button></div>
     <div class="workspace"><aside>
     <div class="railhead"><strong>Requests ({len(records)})</strong>
     <select id="filter" aria-label="Filter requests"><option value="all">All cases</option>
@@ -184,24 +195,31 @@ def render(run, services, audit=None):
     for i, (name, content) in enumerate(panels.items()):
         tabs.append(f'<button aria-controls="view-{i}" aria-pressed="{str(i == 0).lower()}">{name}</button>')
         views.append(f'<section id="view-{i}" class="view" {"" if i == 0 else "hidden"}>{content}</section>')
-    train = escape(", ".join(manifest["train"]))
-    validation = escape(", ".join(manifest["validation"]))
+    payload = []
+    for r in records:
+        row = r["example"]
+        service = services[row["family"]]
+        payload.append({"id": row["id"], "family": row["family"], "question": row["question"],
+                        "target": row["target"], "messages": prompts.messages(service, row["question"]),
+                        "outputs": [r[a]["raw"] for a in ARMS]})
+    bundle = {"cases": payload, "services": {f: services[f] for f in manifest[run["split"]]},
+              "mode": run["mode"], "split": split}
+    # Never let a question or a completion terminate the script element.
+    packed = json.dumps(bundle, ensure_ascii=True, allow_nan=False).replace("<", r"\u003c")
     css = (WEB / "style.css").read_text(encoding="utf8")
-    js = (WEB / "explorer.js").read_text(encoding="utf8")
+    js = "\n".join((WEB / name).read_text(encoding="utf8")
+                   for name in ("scorer.js", "explorer.js", "tester.js"))
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Tool School · {escape(title)} · {label}</title><style>{css}</style></head>
     <body><header><div class="wrap pair"><div class="brand">
-    <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-    <rect width="36" height="36" rx="10" fill="#4245e6"/>
-    <path d="M5 13 18 7l13 6-13 6zM10 18l8 4 8-4v6l-8 4-8-4z" fill="white"/>
-    <path d="M30 14v9" stroke="white" stroke-width="2"/></svg>Tool School</div>
-    <div class="mode {'fake' if fake else ''}">{label}</div></div></header>
-    <main class="wrap"><section class="hero"><div><div class="eyebrow">{split} service</div>
-    <h1>{escape(title)}</h1></div><div class="pipeline"><div>Train<b>{train}</b></div>
-    <i>→</i><div>Validate<b>{validation}</b></div><i>→</i>
-    <div>Hold out<b>{escape(', '.join(manifest['heldout']))}</b></div></div></section>
+    <svg width="31" height="32" viewBox="0 0 32 32" aria-hidden="true">
+    <path fill="#ff784a" d="M0 4h32v6H0zm4 10h10v15H8v-9H4zm14 0h10v6h-4v9h-6z"/></svg>Tool School</div>
     <nav aria-label="Report sections">{''.join(tabs)}</nav>
-    <noscript>Enable JavaScript for case selection and scorecards.</noscript>
-    {''.join(views)}</main><script>{js}</script></body></html>"""
+    <a class="repo" rel="noreferrer" href="https://github.com/RC-6989/tool-school">GitHub ↗</a></div></header>
+    <main class="wrap"><noscript>Enable JavaScript for local scoring and navigation.</noscript>
+    {''.join(views)}
+    <footer>{label} · No live API calls
+    <a href="https://github.com/RC-6989/tool-school#quickstart" rel="noreferrer">Run locally ↗</a></footer>
+    </main><script>const bundle = {packed};\n{js}</script></body></html>"""

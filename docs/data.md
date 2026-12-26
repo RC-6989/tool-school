@@ -87,3 +87,9 @@ zero. Hashes cover the parsed values and may coincide for different decimal
 spellings. Use strings or scaled integers for exact quantities. Integer tool
 arguments must use integer JSON syntax, even when a float would round to the
 same number.
+
+## Customer support example
+
+`sh scripts/demo.sh support` imports both `services/` and [the orders service](../samples/support/services/orders.json), generates examples at seed 42, applies both approval files and splits at seed 7. The [script](../scripts/demo.sh) shows each command. The orders service contributes six calls, one request with an unspecified refund amount and one general question. The test includes a deliberately narrow set of accepted payment amounts and destinations. These are invented test values. The mock has no payment integration or persistent state.
+
+Each seed selects whole services. Keep the split fixed while tuning. The five-service benchmark above and the six-service support example have different training and test sets, so their totals are not directly comparable.

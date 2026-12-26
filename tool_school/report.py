@@ -22,6 +22,8 @@ def outcome(result):
 def render(run):
     fake = run["mode"] == "fixture"
     label = "FIXTURE · scripted predictions, no model run" if fake else "Model inference"
+    if run["mode"] == "external":
+        label = "External outputs · supplied pairs, origin unverified"
     lines = [f'# Tool School · {run["split"]}', "", f"**{label}**", "",
              f'Dataset and prompt fingerprint {cell(run["fingerprint"])}', "",
              f'Evaluated {cell(run["created_utc"])} · source {cell(run["source_sha256"])}', "",
@@ -34,8 +36,8 @@ def render(run):
             lines.append(" | ".join([family, arm, *ratios, f'{stats["mean_ms"]:.3f}']))
     lines += ["", "Tool and arguments use call rows. Abstention requires the right reason. "
               "Schema and task cover every row. Times include prediction only.", ""]
-    if fake:
-        lines.append("Latency measures local fixture lookup only.")
+    if run["mode"] != "model":
+        lines.append("Latency measures local lookup only.")
     else:
         meta = run["metadata"]
         for key in ("config", "training_seconds", "peak_cuda_bytes", "peak_rss_bytes",
