@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "family": "library",
+  "tools": [
+    {
+      "name": "available_copies",
+      "description": "Count available copies of a book by title.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "enum": [
+              "Drift",
+              "Tides"
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "loan_due",
+      "description": "Get the due date for a loan number.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "loan": {
+            "type": "integer",
+            "enum": [
+              17,
+              81
+            ]
+          }
+        },
+        "required": [
+          "loan"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "call": {
+        "tool": "available_copies",
+        "arguments": {
+          "title": "Drift"
+        }
+      },
+      "result": 3,
+      "template": "How many copies of {title} are available?"
+    },
+    {
+      "call": {
+        "tool": "available_copies",
+        "arguments": {
+          "title": "Tides"
+        }
+      },
+      "result": 0,
+      "template": "How many copies of {title} are currently available?"
+    },
+    {
+      "call": {
+        "tool": "loan_due",
+        "arguments": {
+          "loan": 17
+        }
+      },
+      "result": "2030-05-12",
+      "template": "When must I return loan {loan}?"
+    },
+    {
+      "call": {
+        "tool": "loan_due",
+        "arguments": {
+          "loan": 81
+        }
+      },
+      "result": "2030-08-04",
+      "template": "Find the due date of library loan {loan}."
+    }
+  ],
+  "ambiguous": "How many copies of that book are left?",
+  "no_tool": "Explain what a library card is."
+}

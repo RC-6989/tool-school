@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "family": "cinema",
+  "tools": [
+    {
+      "name": "film_length",
+      "description": "Get the running time of a film in minutes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "film": {
+            "type": "string",
+            "enum": [
+              "Blaze",
+              "Summit"
+            ]
+          }
+        },
+        "required": [
+          "film"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "seats_left",
+      "description": "Count unsold seats for a screening number.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "screening": {
+            "type": "integer",
+            "enum": [
+              31,
+              63
+            ]
+          }
+        },
+        "required": [
+          "screening"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "call": {
+        "tool": "film_length",
+        "arguments": {
+          "film": "Blaze"
+        }
+      },
+      "result": 95,
+      "template": "How long is the film {film}?"
+    },
+    {
+      "call": {
+        "tool": "film_length",
+        "arguments": {
+          "film": "Summit"
+        }
+      },
+      "result": 103,
+      "template": "Find the runtime of {film}."
+    },
+    {
+      "call": {
+        "tool": "seats_left",
+        "arguments": {
+          "screening": 31
+        }
+      },
+      "result": 8,
+      "template": "How many seats are left for screening {screening}?"
+    },
+    {
+      "call": {
+        "tool": "seats_left",
+        "arguments": {
+          "screening": 63
+        }
+      },
+      "result": 15,
+      "template": "Count unsold seats at screening {screening}."
+    }
+  ],
+  "ambiguous": "How many seats are left for the screening?",
+  "no_tool": "Explain the difference between a trailer and a feature film."
+}

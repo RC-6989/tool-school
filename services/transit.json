@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "family": "transit",
+  "tools": [
+    {
+      "name": "route_delay",
+      "description": "Look up delay in minutes for a bus route number.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "integer",
+            "enum": [
+              5,
+              12
+            ]
+          }
+        },
+        "required": [
+          "route"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "station_access",
+      "description": "Check whether a station has step-free access.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "station": {
+            "type": "string",
+            "enum": [
+              "Pine",
+              "Grove"
+            ]
+          }
+        },
+        "required": [
+          "station"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "call": {
+        "tool": "route_delay",
+        "arguments": {
+          "route": 5
+        }
+      },
+      "result": 4,
+      "template": "How late is bus route {route}?"
+    },
+    {
+      "call": {
+        "tool": "route_delay",
+        "arguments": {
+          "route": 12
+        }
+      },
+      "result": 11,
+      "template": "Check the delay on bus route {route}."
+    },
+    {
+      "call": {
+        "tool": "station_access",
+        "arguments": {
+          "station": "Pine"
+        }
+      },
+      "result": true,
+      "template": "Is there step-free access at {station} station?"
+    },
+    {
+      "call": {
+        "tool": "station_access",
+        "arguments": {
+          "station": "Grove"
+        }
+      },
+      "result": false,
+      "template": "Does {station} station have step-free access?"
+    }
+  ],
+  "ambiguous": "How late is my bus route?",
+  "no_tool": "Define step-free access in plain English."
+}

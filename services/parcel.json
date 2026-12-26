@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "family": "parcel",
+  "tools": [
+    {
+      "name": "track_parcel",
+      "description": "Look up the current shipping status by parcel code.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "PX4",
+              "PX9"
+            ]
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pickup_hours",
+      "description": "Find the local pickup hours for a depot.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "depot": {
+            "type": "string",
+            "enum": [
+              "Elm",
+              "Dock"
+            ]
+          }
+        },
+        "required": [
+          "depot"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "call": {
+        "tool": "track_parcel",
+        "arguments": {
+          "code": "PX4"
+        }
+      },
+      "result": "in transit",
+      "template": "What is the current shipping status of parcel {code}?"
+    },
+    {
+      "call": {
+        "tool": "track_parcel",
+        "arguments": {
+          "code": "PX9"
+        }
+      },
+      "result": "delivered",
+      "template": "Check the delivery status of {code}."
+    },
+    {
+      "call": {
+        "tool": "pickup_hours",
+        "arguments": {
+          "depot": "Elm"
+        }
+      },
+      "result": "08:00-16:00",
+      "template": "When can I pick up a package at {depot} depot?"
+    },
+    {
+      "call": {
+        "tool": "pickup_hours",
+        "arguments": {
+          "depot": "Dock"
+        }
+      },
+      "result": "10:00-18:00",
+      "template": "What are the pickup hours at {depot} depot?"
+    }
+  ],
+  "ambiguous": "Track my parcel for me.",
+  "no_tool": "What does the phrase “in transit” mean?"
+}

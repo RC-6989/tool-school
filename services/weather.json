@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "family": "weather",
+  "tools": [
+    {
+      "name": "temperature",
+      "description": "Read the current air temperature in degrees Celsius.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "town": {
+            "type": "string",
+            "enum": [
+              "Vale",
+              "Cove"
+            ]
+          }
+        },
+        "required": [
+          "town"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rainfall",
+      "description": "Look up today’s rainfall in millimeters at a gauge.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "gauge": {
+            "type": "integer",
+            "enum": [
+              2,
+              7
+            ]
+          }
+        },
+        "required": [
+          "gauge"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "call": {
+        "tool": "temperature",
+        "arguments": {
+          "town": "Vale"
+        }
+      },
+      "result": 14,
+      "template": "What is the current temperature in {town}?"
+    },
+    {
+      "call": {
+        "tool": "temperature",
+        "arguments": {
+          "town": "Cove"
+        }
+      },
+      "result": 21,
+      "template": "Check how warm it is in {town} now."
+    },
+    {
+      "call": {
+        "tool": "rainfall",
+        "arguments": {
+          "gauge": 2
+        }
+      },
+      "result": 0,
+      "template": "How much rain fell today at gauge {gauge}?"
+    },
+    {
+      "call": {
+        "tool": "rainfall",
+        "arguments": {
+          "gauge": 7
+        }
+      },
+      "result": 6,
+      "template": "Get today’s rainfall at gauge {gauge}."
+    }
+  ],
+  "ambiguous": "Check the current temperature in my town.",
+  "no_tool": "How does a rain gauge work?"
+}

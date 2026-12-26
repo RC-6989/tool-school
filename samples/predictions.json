@@ -1,0 +1,122 @@
+{
+  "Check how warm it is in Cove now.": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"arguments\":{\"town\":\"Cove\"},\"tool\":\"temperature\"}"
+  },
+  "Check the current temperature in my town.": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "Check the delay on bus route 12.": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"arguments\":{\"route\":12},\"tool\":\"route_delay\"}"
+  },
+  "Check the delivery status of PX9.": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"arguments\":{\"code\":\"PX9\"},\"tool\":\"track_parcel\"}"
+  },
+  "Count unsold seats at screening 63.": {
+    "adapter": "{\"arguments\":{\"screening\":31},\"tool\":\"seats_left\"}",
+    "base": "{\"arguments\":{\"screening\":63},\"tool\":\"seats_left\"}"
+  },
+  "Define step-free access in plain English.": {
+    "adapter": "{\"abstain\":\"no_tool\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "Does Grove station have step-free access?": {
+    "adapter": "{\"arguments\":{\"station\":\"Pine\"},\"tool\":\"station_access\"}",
+    "base": "{\"arguments\":{\"station\":\"Grove\"},\"tool\":\"station_access\"}"
+  },
+  "Explain the difference between a trailer and a feature film.": {
+    "adapter": "{\"abstain\":\"no_tool\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "Explain what a library card is.": {
+    "adapter": "{\"abstain\":\"no_tool\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "Find the due date of library loan 81.": {
+    "adapter": "{\"arguments\":{\"loan\":17},\"tool\":\"loan_due\"}",
+    "base": "{\"arguments\":{\"loan\":81},\"tool\":\"loan_due\"}"
+  },
+  "Find the runtime of Summit.": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"arguments\":{\"film\":\"Summit\"},\"tool\":\"film_length\"}"
+  },
+  "Get today\u2019s rainfall at gauge 7.": {
+    "adapter": "{\"arguments\":{\"gauge\":2},\"tool\":\"rainfall\"}",
+    "base": "{\"arguments\":{\"gauge\":7},\"tool\":\"rainfall\"}"
+  },
+  "How does a rain gauge work?": {
+    "adapter": "{\"abstain\":\"no_tool\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "How late is bus route 5?": {
+    "adapter": "{\"arguments\":{\"route\":5},\"tool\":\"route_delay\"}",
+    "base": "I need a tool."
+  },
+  "How late is my bus route?": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "How long is the film Blaze?": {
+    "adapter": "{\"arguments\":{\"film\":\"Blaze\"},\"tool\":\"film_length\"}",
+    "base": "I need a tool."
+  },
+  "How many copies of Drift are available?": {
+    "adapter": "{\"arguments\":{\"title\":\"Drift\"},\"tool\":\"available_copies\"}",
+    "base": "I need a tool."
+  },
+  "How many copies of Tides are currently available?": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"arguments\":{\"title\":\"Tides\"},\"tool\":\"available_copies\"}"
+  },
+  "How many copies of that book are left?": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "How many seats are left for screening 31?": {
+    "adapter": "{\"arguments\":{\"screening\":31},\"tool\":\"seats_left\"}",
+    "base": "{\"arguments\":{},\"tool\":\"seats_left\"}"
+  },
+  "How many seats are left for the screening?": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "How much rain fell today at gauge 2?": {
+    "adapter": "{\"arguments\":{\"gauge\":2},\"tool\":\"rainfall\"}",
+    "base": "{\"arguments\":{},\"tool\":\"rainfall\"}"
+  },
+  "Is there step-free access at Pine station?": {
+    "adapter": "{\"arguments\":{\"station\":\"Pine\"},\"tool\":\"station_access\"}",
+    "base": "{\"arguments\":{},\"tool\":\"station_access\"}"
+  },
+  "Track my parcel for me.": {
+    "adapter": "{\"abstain\":\"clarify\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "What are the pickup hours at Dock depot?": {
+    "adapter": "{\"arguments\":{\"depot\":\"Elm\"},\"tool\":\"pickup_hours\"}",
+    "base": "{\"arguments\":{\"depot\":\"Dock\"},\"tool\":\"pickup_hours\"}"
+  },
+  "What does the phrase \u201cin transit\u201d mean?": {
+    "adapter": "{\"abstain\":\"no_tool\"}",
+    "base": "{\"abstain\":\"no_tool\"}"
+  },
+  "What is the current shipping status of parcel PX4?": {
+    "adapter": "{\"arguments\":{\"code\":\"PX4\"},\"tool\":\"track_parcel\"}",
+    "base": "I need a tool."
+  },
+  "What is the current temperature in Vale?": {
+    "adapter": "{\"arguments\":{\"town\":\"Vale\"},\"tool\":\"temperature\"}",
+    "base": "I need a tool."
+  },
+  "When can I pick up a package at Elm depot?": {
+    "adapter": "{\"arguments\":{\"depot\":\"Elm\"},\"tool\":\"pickup_hours\"}",
+    "base": "{\"arguments\":{},\"tool\":\"pickup_hours\"}"
+  },
+  "When must I return loan 17?": {
+    "adapter": "{\"arguments\":{\"loan\":17},\"tool\":\"loan_due\"}",
+    "base": "{\"arguments\":{},\"tool\":\"loan_due\"}"
+  }
+}
