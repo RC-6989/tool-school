@@ -4,11 +4,18 @@ permissions:
   contents: read
 jobs:
   offline:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 5
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.9", "3.11", "3.13"]
+        include:
+          - python: "3.9"
+            runner: ubuntu-22.04
+          - python: "3.11"
+            runner: ubuntu-24.04
+          - python: "3.13"
+            runner: ubuntu-24.04
     env:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
