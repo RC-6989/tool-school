@@ -24,3 +24,6 @@ wandb/
 *.onnx
 
 /HANDOFF.md
+
+# Local provider recordings
+*.jsonl

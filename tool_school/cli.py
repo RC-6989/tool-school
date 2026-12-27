@@ -5,13 +5,17 @@ import sys
 from pathlib import Path
 
 from . import data, diagnostics, evaluation, explorer, external, model, prompts, report
+from . import __version__, api_cli, regression
 from .artifacts import apply_receipt, archive, digest, read, save, seal, verified_examples, verify_result
 
 
 def parser():
     root = argparse.ArgumentParser(prog="python3 -m tool_school")
+    root.add_argument("--version", action="version", version="Tool School " + __version__)
     root.add_argument("--work", type=Path, default=Path("runs/demo"))
     subs = root.add_subparsers(dest="command", required=True)
+    api_cli.add_parsers(subs)
+    regression.add_parser(subs)
     imp = subs.add_parser("import", help="validate and snapshot services")
     imp.add_argument("directories", type=Path, nargs="+")
     export = subs.add_parser("export", help="print evaluation prompts without reference answers")
@@ -51,6 +55,10 @@ def fixture_predictor(predictions):
 
 
 def run(args):
+    if args.command in ("catalog", "build", "diff", "validate"):
+        return api_cli.run(args)
+    if args.command == "compare":
+        return regression.run(args)
     work = args.work
     cmd = args.command
     source = work / "services.json"
@@ -191,7 +199,7 @@ def run(args):
 def main():
     root = parser()
     try:
-        run(root.parse_args())
+        return run(root.parse_args())
     except (ValueError, OSError, KeyError, TypeError, RuntimeError, ImportError,
             AttributeError, RecursionError) as exc:
         root.error(str(exc))

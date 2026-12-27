@@ -27,6 +27,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python3 -S -m unittest discover -s tests -v
+      - name: Compile GitHub tools and check an unchanged operation
+        run: |
+          python3 -S -m tool_school build examples/github/2026-03-10.json -o repos/get --format mcp
+          python3 -S -m tool_school diff examples/github/2022-11-28.json examples/github/2026-03-10.json -o repos/get
       - run: sh scripts/demo.sh
       - run: test -s runs/demo/fixture-heldout.md && test -s runs/demo/fixture-heldout.html
       - run: python3 -S -m tool_school probe > runs/demo/probe.json

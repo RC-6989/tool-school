@@ -1,0 +1,140 @@
+{
+  "components": {
+    "parameters": {
+      "org": {
+        "description": "The organization name. The name is not case sensitive.",
+        "in": "path",
+        "name": "org",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "owner": {
+        "description": "The account owner of the repository. The name is not case sensitive.",
+        "in": "path",
+        "name": "owner",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "repo": {
+        "description": "The name of the repository without the `.git` extension. The name is not case sensitive.",
+        "in": "path",
+        "name": "repo",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "info": {
+    "license": {
+      "name": "MIT",
+      "url": "https://spdx.org/licenses/MIT"
+    },
+    "title": "GitHub REST API input excerpt",
+    "version": "2026-03-10"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/orgs/{org}/teams": {
+      "post": {
+        "operationId": "teams/create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/org"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "description": {
+                    "description": "The description of the team.",
+                    "type": "string"
+                  },
+                  "maintainers": {
+                    "description": "List GitHub usernames for organization members who will become team maintainers.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "description": "The name of the team.",
+                    "type": "string"
+                  },
+                  "notification_setting": {
+                    "description": "The notification setting the team has chosen. The options are:  \n * `notifications_enabled` - team members receive notifications when the team is @mentioned.  \n * `notifications_disabled` - no one receives notifications.  \nDefault: `notifications_enabled`",
+                    "enum": [
+                      "notifications_enabled",
+                      "notifications_disabled"
+                    ],
+                    "type": "string"
+                  },
+                  "parent_team_id": {
+                    "description": "The ID of a team to set as the parent team.",
+                    "type": "integer"
+                  },
+                  "parent_team_slug": {
+                    "description": "The slug of a team to set as the parent team. Ignored when `parent_team_id` is also provided.",
+                    "type": "string"
+                  },
+                  "privacy": {
+                    "description": "The level of privacy this team should have. The options are:  \n**For a non-nested team:**  \n * `secret` - only visible to organization owners and members of this team.  \n * `closed` - visible to all members of this organization.  \nDefault: `secret`  \n**For a parent or child team:**  \n * `closed` - visible to all members of this organization.  \nDefault for child team: `closed`",
+                    "enum": [
+                      "secret",
+                      "closed"
+                    ],
+                    "type": "string"
+                  },
+                  "repo_names": {
+                    "description": "The full name (e.g., \"organization-name/repository-name\") of repositories to add the team to.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Response"
+          }
+        },
+        "summary": "Create a team"
+      }
+    },
+    "/repos/{owner}/{repo}": {
+      "get": {
+        "operationId": "repos/get",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/owner"
+          },
+          {
+            "$ref": "#/components/parameters/repo"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response"
+          }
+        },
+        "summary": "Get a repository"
+      }
+    }
+  }
+}

@@ -1,4 +1,14 @@
-# Architecture and scoring
+# Architecture
+
+## API contracts
+
+`openapi.load` indexes operations in a local JSON document. `compile_tools` resolves selected input references and groups arguments by location. `contracts.normalize` defines the validation subset. The provider renderers and the migration checker both consume the resulting name-indexed contracts.
+
+- [api_cli.py](../tool_school/api_cli.py) coordinates discovery, builds, migration checks and validation. [compat.py](../tool_school/compat.py) compares the two contracts recursively.
+- [traces.py](../tool_school/traces.py) indexes JSONL by case ID. [providers.py](../tool_school/providers.py) extracts calls without dispatch. The same records feed contract validation and the [paired regression check](../tool_school/regression.py).
+- Extend an output format in `openapi.definitions` and an input format in `providers.extract`. Add a constraint to normalization, validation and compatibility analysis together. Include examples of narrowing, widening and invalid input in tests.
+
+## Reviewed model experiments
 
 ```text
 services/*.json → import → services.json → generate → examples.json

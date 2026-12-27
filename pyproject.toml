@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tool-school"
-version = "0.1.0"
-description = "Build reviewed mock tool-use examples and evaluate unseen API families"
+version = "0.2.0"
+description = "Generate agent tools from OpenAPI, check API migrations and validate recorded calls"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {file = "LICENSE"}
