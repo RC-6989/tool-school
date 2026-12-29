@@ -55,7 +55,9 @@ def _warnings(tools):
 def _show(warnings):
     for key, entries in warnings.items():
         for entry in entries:
-            print("WARN", json.dumps(key), json.dumps(entry["path"]), entry["reason"], file=sys.stderr)
+            context = {k: v for k, v in entry.items() if k not in ("path", "reason")}
+            print("WARN", json.dumps(key), json.dumps(entry["path"]), entry["reason"],
+                  json.dumps(context) if context else "", file=sys.stderr)
 
 
 def _diff(args, spec):

@@ -1,0 +1,58 @@
+{
+  "version": "0.4.1",
+  "started": "2026-12-29T00:52:30+00:00",
+  "passed": 4,
+  "total": 5,
+  "results": [
+    {
+      "service": "github",
+      "operation": "repos/get",
+      "url": "https://api.github.com/repos/RC-6989/tool-school",
+      "outcome": "passed",
+      "status": 200,
+      "stage": "response",
+      "spec_sha256": "8a634bfb82cca96f3daf1bd69f1af36d3970b68568c035f8d4b5c8111e945e54",
+      "negative_control_rejected": true
+    },
+    {
+      "service": "weather",
+      "operation": "point",
+      "url": "https://api.weather.gov/points/38.8951,-77.0364",
+      "outcome": "passed",
+      "status": 200,
+      "stage": "response",
+      "spec_sha256": "0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8",
+      "negative_control_rejected": true
+    },
+    {
+      "service": "cloudflare",
+      "operation": "cloudflare-ips-cloudflare-ip-details",
+      "url": "https://api.cloudflare.com/client/v4/ips?networks=jdcloud",
+      "outcome": "passed",
+      "status": 200,
+      "stage": "response",
+      "spec_sha256": "90b168abf757c18c3b4994a925c65bbf5150eba2424c37392edd9c6bd4ce27cf",
+      "negative_control_rejected": true
+    },
+    {
+      "service": "vercel",
+      "operation": "getTld",
+      "url": "https://api.vercel.com/v1/registrar/tlds/com",
+      "outcome": "passed",
+      "status": 200,
+      "stage": "response",
+      "spec_sha256": "553baf425da02c457822035253420f6e4bb65bb5cd3ab898fcebd349c8129223",
+      "negative_control_rejected": true
+    },
+    {
+      "service": "stripe",
+      "operation": "GetCountrySpecsCountry",
+      "url": "https://api.stripe.com/v1/country_specs/US",
+      "outcome": "access_blocked",
+      "status": 401,
+      "stage": "http",
+      "spec_sha256": "7cff4cc46d0654101a36a3302f7544640f5f73e4f3cad6f264f0e23c19fa1776",
+      "negative_control_rejected": true
+    }
+  ]
+}

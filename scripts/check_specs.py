@@ -40,6 +40,19 @@ CASES = {
 }
 
 
+# Alternative requirements that are not declared on their enclosing object.
+campaign = {"name": "Cleanup", "description": "Test", "ends_at": "2030-01-01T00:00:00Z"}
+alerts = [{"repository_id": 1, "alert_numbers": [2]}]
+for version in ("2022-11-28", "2026-03-10"):
+    CASES[version].extend([
+        ("campaigns/create-campaign",
+         {"path": {"org": "example"}, "body": dict(campaign, code_scanning_alerts=alerts)},
+         {"path": {"org": "example"}, "body": dict(campaign, secret_scanning_alerts=alerts)}),
+        ("repos/update-information-about-pages-site",
+         {"path": {"owner": "example", "repo": "site"}, "body": {"public": True}},
+         {"path": {"owner": "example", "repo": "site"}, "body": {}}),
+    ])
+
 for operation, pair in constraint_cases.CASES.items():
     service = "vercel" if operation in {
         "createRecord", "updateAccessGroupProject", "createAiGatewayByokCredential",

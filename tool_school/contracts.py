@@ -95,7 +95,7 @@ def _disjoint(branches):
     return True
 
 
-def _object(schema, out, path, depth):
+def _object(schema, out, path, depth, inherited_readonly):
     props = schema.get("properties", {})
     required = schema.get("required", [])
     extra = schema.get("additionalProperties", True)
@@ -107,7 +107,7 @@ def _object(schema, out, path, depth):
         extra = _normalize(extra, _child(path, "additionalProperties"), depth + 1)
     _check(isinstance(extra, (dict, bool)), _child(path, "additionalProperties"), "invalid map schema")
     fields = {}
-    read_only = set()
+    read_only = set(inherited_readonly)
     for name, field in props.items():
         location = _child(_child(path, "properties"), name)
         # readOnly applies to object properties, not to standalone path parameters.
@@ -150,7 +150,17 @@ def _bounds(schema, out, kind, path):
             out["multipleOf"] = step
 
 
-def _normalize(schema, path, depth):
+def conjuncts(schema):
+    """Schemas describing the same instance, excluding conditional alternatives."""
+    yield schema
+    branches = schema.get("allOf")
+    if isinstance(branches, list):
+        for branch in branches:
+            if isinstance(branch, dict):
+                yield from conjuncts(branch)
+
+
+def _normalize(schema, path, depth, inherited_readonly=frozenset()):
     _check(depth <= 64, path, "schema nesting too deep")
     _check(isinstance(schema, dict) and all(isinstance(k, str) for k in schema), path, "expected schema")
     if isinstance(schema, LocalRef):
@@ -195,8 +205,17 @@ def _normalize(schema, path, depth):
     for t in sorted(kinds & _BOUNDS.keys()):
         if t != "integer" or "number" not in kinds:
             _bounds(schema, out, t, path)
+    # An allOf parent may require fields declared read-only by a sibling.
+    # Retain each branch's property constraints, including the input prohibition.
+    readonly = inherited_readonly
+    if "allOf" in schema:
+        readonly = readonly.union(
+            key for branch in conjuncts(schema) if isinstance(branch.get("properties"), dict)
+            for key, field in branch["properties"].items()
+            if isinstance(field, dict) and field.get("readOnly") is True
+        )
     if kind == "object" or schema.keys() & _FIELDS["object"]:
-        _object(schema, out, path, depth)
+        _object(schema, out, path, depth, readonly)
     if kind == "array" or "items" in schema:
         out["items"] = _normalize(schema.get("items", {}), _child(path, "items"), depth + 1)
     if "uniqueItems" in schema:
@@ -214,7 +233,7 @@ def _normalize(schema, path, depth):
         choices = schema[key]
         prefix = _child(path, key)
         _check(isinstance(choices, list) and choices, prefix, "expected nonempty schema array")
-        branches = [_normalize(b, _child(prefix, i), depth + 1) for i, b in enumerate(choices)]
+        branches = [_normalize(b, _child(prefix, i), depth + 1, readonly) for i, b in enumerate(choices)]
         if key == "oneOf" and "anyOf" not in schema and _disjoint(branches):
             key = "anyOf"
         out[key] = branches
@@ -296,7 +315,8 @@ def _validate(schema, value, path, state):
                 _validate(candidates[0], value, path, state)
             else:
                 hits = sum(_matches(b, value, path, state) for b in candidates)
-                _check(hits == 1 if key == "oneOf" else hits > 0, path, "failed " + key)
+                _check(hits == 1 if key == "oneOf" else hits > 0, path,
+                       f"failed {key}: matched {hits} of {len(schema[key])} alternatives")
     if actual in _BOUNDS:
         low, high = _BOUNDS[actual]
         size = value if low == "minimum" else len(value)

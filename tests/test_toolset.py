@@ -123,3 +123,81 @@ class ToolsetTests(unittest.TestCase):
                 contracts.validate(tool["parameters"], {"body": body})
         with self.assertRaisesRegex(ValueError, "no satisfiable"):
             compile_body({"anyOf": [dead]})
+
+
+class RequestDiagnosticsTests(unittest.TestCase):
+    def test_oneof_distinguishes_overlap_from_no_match(self):
+        schema = contracts.normalize({"oneOf": [{"required": ["a"]}, {"required": ["b"]}]})
+        for value, count in [({"a": True, "b": True}, 2), ({}, 0)]:
+            with self.assertRaisesRegex(ValueError, f"failed oneOf: matched {count} of 2"):
+                contracts.validate(schema, value)
+        contracts.validate(schema, {"a": True})
+
+    def test_duplicate_required_still_rejected_for_inherited_readonly(self):
+        with self.assertRaisesRegex(ValueError, "invalid required properties"):
+            compile_body({"type": "object", "required": ["id", "id"],
+                          "allOf": [{"properties": {"id": {"readOnly": True}}}]})
+
+    def test_required_fields_in_allof(self):
+        body = {"type": "object", "required": ["mode", "id", "scope"], "allOf": [
+            {"type": "object", "properties": {"mode": {"type": "string"}, "id": {"readOnly": True}}},
+            {"allOf": [{"properties": {"scope": {"type": "object", "readOnly": True}}}]},
+        ]}
+        tool = compile_body(body)
+        self.assertNotIn("warnings", tool)
+        schema = tool["parameters"]
+        contracts.validate(schema, {"body": {"mode": "block"}})
+        for value in ({}, {"mode": 1}, {"mode": "block", "id": "test"}, {"mode": "block", "scope": {}}):
+            with self.assertRaises(ValueError):
+                contracts.validate(schema, {"body": value})
+
+    def test_readonly_across_siblings_does_not_escape_its_instance(self):
+        body = {"allOf": [{"required": ["id", "child"]}, {"properties": {
+            "id": {"type": "string", "readOnly": True},
+            "child": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+        }}]}
+        compiled = contracts.normalize(body)
+        contracts.validate(compiled, {"child": {"id": 3}})
+        with self.assertRaisesRegex(ValueError, "/child/id"):
+            contracts.validate(compiled, {"child": {}})
+
+    def test_nullable_impossible_object_keeps_null_and_checks_keywords(self):
+        branch = {"type": "object", "nullable": True, "required": ["name"], "additionalProperties": False}
+        spec = {"anyOf": [branch, {"type": "string"}]}
+        tool = compile_body(spec)
+        contracts.validate(tool["parameters"], {"body": None})
+        with self.assertRaises(ValueError):
+            contracts.validate(tool["parameters"], {"body": {"name": "x"}})
+        branch["patternProperties"] = {"^name$": {"type": "string"}}
+        with self.assertRaisesRegex(ValueError, "unsupported schema keyword"):
+            compile_body(spec)
+
+    def test_missing_fields_and_discriminators(self):
+        branch = {"type": "object", "required": ["name"], "additionalProperties": False,
+                  "properties": {"type": {"type": "string", "enum": ["TXT"]}}}
+        tool = compile_body({"anyOf": [branch, {"type": "string"}]})
+        self.assertEqual(tool["warnings"][0]["fields"], ["name"])
+        self.assertEqual(tool["warnings"][0]["variant"], "TXT")
+        for closed in (True, False):
+            body = {"type": "object", "properties": {"id": {"type": "integer"}},
+                    "anyOf": [{"required": ["id"]}, {"required": ["alias"]}]}
+            if closed:
+                body["additionalProperties"] = False
+            notes = compile_body(body)["warnings"]
+            self.assertEqual(len(notes), 1)
+            self.assertEqual(notes[0]["fields"], ["alias"])
+            self.assertEqual("forbids" in notes[0]["reason"], closed)
+
+    def test_typed_extra_fields_remain_typed(self):
+        tool = compile_body({"type": "object", "required": ["files"],
+                             "additionalProperties": {"type": "array", "minItems": 1}})
+        self.assertNotIn("warnings", tool)
+        with self.assertRaises(ValueError):
+            contracts.validate(tool["parameters"], {"body": {"files": []}})
+
+    def test_diagnostic_pointer_escapes_parameters(self):
+        param = {"name": "x/y~z", "in": "query", "schema": {"type": "array", "maximum": 1}}
+        spec = openapi.Spec({}, {"list": ("GET", "/", {}, {"parameters": [param]})}, "test")
+        warning = openapi.compile_tools(spec, ["list"])["list"]["warnings"][0]
+        self.assertEqual(warning["path"], "/query/x~1y~0z/maximum")
+        self.assertEqual(warning["applied"], 1)

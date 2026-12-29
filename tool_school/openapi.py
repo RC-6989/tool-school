@@ -148,7 +148,7 @@ def _inputs(doc, item, op, path, notes):
         required = param.get("required", False)
         require(loc != "path" or required, "path parameters must be required")
         require("schema" in param and "content" not in param, "expected parameter schema")
-        field = contracts.normalize(diagnose.prepare(param["schema"], notes, f"/{loc}/{name}"))
+        field = contracts.normalize(diagnose.prepare(param["schema"], notes, contracts._child("/" + loc, name)))
         if isinstance(param.get("description"), str):
             field["description"] = param["description"]
         _add(groups[loc], name, field, required)

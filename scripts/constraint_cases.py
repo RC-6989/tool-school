@@ -99,3 +99,17 @@ _keyless = {"host": "keys.example.org", "port": 2407, "certificate": "synthetic 
 _pair("keyless-ssl-for-a-zone-create-keyless-ssl-configuration", ZONE, _keyless, dict(_keyless, port="2407"))
 _pair("keyless-ssl-for-a-zone-edit-keyless-ssl-configuration", dict(ZONE, keyless_certificate_id=RESOURCE),
       {"port": 2407}, {"port": True})
+
+
+# Fields declared through allOf apply to these PATCH bodies. Inherited
+# read-only response fields must be absent from input, even if required above.
+_rule = {"mode": "block", "configuration": {"target": "ip", "value": "192.0.2.2"}}
+_pair("generated:patch:/account_or_zone/account_or_zone_id/firewall/access_rules/rules/rule_id",
+      {"account_or_zone": "accounts", "account_or_zone_id": RESOURCE, "rule_id": RESOURCE},
+      _rule, dict(_rule, scope={}))
+_pair("ip-access-rules-for-an-account-update-an-ip-access-rule", dict(ACCOUNT, rule_id=RESOURCE),
+      _rule, dict(_rule, allowed_modes=["block"]))
+_pair("dns-views-for-an-account-create-internal-dns-views", ACCOUNT,
+      {"name": "internal", "zones": [RESOURCE]}, {"name": "internal", "zones": ["short"]})
+_pair("zero-trust-gateway-proxy-endpoints-create-proxy-endpoint", ACCOUNT,
+      {"kind": "ip", "name": "Proxy", "ips": ["192.0.2.10"]}, {"kind": "ip", "name": "Proxy"})

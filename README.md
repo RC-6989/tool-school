@@ -4,11 +4,11 @@ Tool School is a Python library and CLI for teams building AI agents. It turns O
 
 Use it before dispatching a tool call or in CI when an API, prompt or model changes. It runs locally with Python 3.9+ and the standard library. No credentials or inference are required.
 
-[OpenAPI support](docs/openapi.md) · [Recorded calls](docs/recordings.md) · [API coverage](docs/coverage.md) · [Contributing](CONTRIBUTING.md)
+[OpenAPI support](docs/openapi.md) · [Recorded calls](docs/recordings.md) · [API coverage](docs/coverage.md) · [Live checks](docs/live-checks.md) · [Contributing](CONTRIBUTING.md)
 
 ## Check an API upgrade
 
-GitHub removed the `permission` field from team creation and stopped accepting string repository IDs when setting a Dependabot organization secret. This check uses [two excerpts of GitHub’s REST API definitions](examples/github/), included in the repository. After cloning, all commands work offline.
+GitHub removed the `permission` field from team creation and stopped accepting string repository IDs when setting a Dependabot organization secret. This check uses [two excerpts of GitHub’s REST API definitions](examples/github/), included in the repository. The [full comparison](examples/github/README.md) checks 1,307 operations and identifies six breaking changes.
 
 ```sh
 git clone https://github.com/RC-6989/tool-school.git
@@ -33,7 +33,9 @@ python3 -m tool_school catalog openapi.json --check --examples --json > audit.js
 
 The first command lists operations that cannot be compiled and explains why. The second also validates request examples embedded in the specification. A mismatch can reveal stale documentation before anyone copies it into an integration.
 
-The [coverage check](docs/coverage.md) compiled every operation in the tested GitHub, Stripe, National Weather Service, Vercel and Cloudflare specifications. It found [six breaking changes across two GitHub versions](examples/github/README.md). Review warnings separately. For example, a spec can require a key without describing what its value should contain. Add `--fail-on-warning` to block those builds in CI.
+The [coverage check](docs/coverage.md) compiled 6,703 operations across five API specifications, counting GitHub’s newer version once. [32 operations need review](docs/schema-warnings.md). For example, three Vercel DNS record types require a field their own schema forbids. Add `--fail-on-warning` to stop a build when a selected operation has a warning.
+
+[Live checks](docs/live-checks.md) verified one read each against GitHub, the National Weather Service, Cloudflare and Vercel. Stripe returned 401 without credentials. The checks run separately from the CLI and never send a write request.
 
 ## Generate tools for an assistant
 

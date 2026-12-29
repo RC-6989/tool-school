@@ -1,29 +1,31 @@
 # Checks against public OpenAPI documents
 
-Tool School 0.4.0 compiled **100% of operations in each of the five tested APIs**. The two GitHub rows use different versions of the same API. The [verification script](../scripts/check_specs.py) generated all four output formats, serialized every definition to JSON, parsed it again and loaded each tool into the Python validator.
+Tool School 0.4.1 compiled **100% of operations in each of the five tested APIs**. The two GitHub rows use different versions of the same API. The [verification script](../scripts/check_specs.py) generated all four output formats, serialized every definition to JSON, parsed it again and loaded each tool into the Python validator.
 
 | Specification | Operations compiled | Operations with warnings | Input pairs passed | Inline body examples accepted |
 | --- | ---: | ---: | ---: | ---: |
-| GitHub 2022-11-28 | 1,307 / 1,307 | 0 | 1 / 1 | 440 / 455 |
-| GitHub 2026-03-10 | 1,307 / 1,307 | 0 | 1 / 1 | 439 / 455 |
+| GitHub 2022-11-28 | 1,307 / 1,307 | 2 | 3 / 3 | 440 / 455 |
+| GitHub 2026-03-10 | 1,307 / 1,307 | 2 | 3 / 3 | 439 / 455 |
 | Stripe 2026-09-30.endive | 612 / 612 | 0 | 2 / 2 | None supplied at checked location |
 | National Weather Service 3.15.0 | 71 / 71 | 0 | 3 / 3 | None supplied at checked location |
 | Vercel | 554 / 554 | 5 | 6 / 6 | 5 / 5 |
-| Cloudflare | 4,159 / 4,159 | 27 | 54 / 54 | 189 / 196 |
+| Cloudflare | 4,159 / 4,159 | 25 | 58 / 58 | 189 / 196 |
 
-An operation counts as compiled when Tool School generates its input contract. Each input pair tests one accepted request and one rejected request. All 67 pairs ran against the original contracts and again after reloading each format. They include every one of the 58 operations excluded in version 0.3.0. These are constructed regression cases, separate from vendor-supplied examples.
+An operation counts as compiled when Tool School generates its input contract. Each input pair tests one accepted request and one rejected request. All 75 pairs ran against the original contracts and again after reloading each format. They include every one of the 58 operations excluded in version 0.3.0. These are constructed regression cases, separate from vendor-supplied examples.
 
 The tests run offline after obtaining the documents. They measure local compilation and validation. They do not establish that every possible input works, that a live model provider accepts each schema, or that the remote services execute the calls successfully.
+
+The [live checks](live-checks.md) separately sent one GET per service. See the [operation-by-operation warning inventory](schema-warnings.md) for the difference between a compiler error, a missing field type and an impossible request variant.
 
 ## Where the coverage changed
 
 - [Recursive cases](../scripts/recursive_cases.py) cover 29 Cloudflare operations. Nested filters, conditions, metadata and field definitions can refer back to their own schemas. Tool School retains those links and checks nested values. Where an API permits arbitrary JSON, the negative case exercises a constrained field in the surrounding request.
-- [Constraint cases](../scripts/constraint_cases.py) cover 24 other Cloudflare operations and five Vercel operations. They exercise array limits, object requirements, type checks and contradictory alternatives. Warnings can also arise in operations that compiled in earlier versions.
+- [Constraint cases](../scripts/constraint_cases.py) cover 28 other Cloudflare operations and five Vercel operations. They exercise array limits, object requirements, type checks and contradictory alternatives. Warnings can also arise in operations that compiled in earlier versions.
 - Some published schemas leave fields underspecified or put limits on the wrong type. Review the [normalization rules](openapi.md#schema-warnings) before relying on these inputs. In particular, Vercel’s DNS creation operation has valid alternatives alongside three impossible alternatives. SRV, TXT and HTTPS branches require a field their own closed schemas prohibit. Those branches still reject calls. A successful operation count does not imply every variant works.
 
 ## Investigate a mismatch
 
-A document can compile and still contain examples that fail its generated contract. GitHub’s newer team-creation example includes `permission` even though the field is absent from the request schema. Other cases involve placeholder uploads, extra fields and overlapping alternatives. Tool School closes top-level object bodies by default and requires base64 for binary inputs. Those choices can reject examples an API server would accept. Inspect the [input rules](openapi.md) and the source before treating an example mismatch as an API defect.
+A document can compile and still contain examples that fail its generated contract. GitHub’s newer team-creation example includes `permission` even though the field is absent from the request schema. All seven rejected Cloudflare examples come from `connectivity-services-post` and `connectivity-services-put`. Each matches both alternatives where `oneOf` requires exactly one. The validator reports `failed oneOf: matched 2 of 2 alternatives`. Other cases involve placeholder uploads and extra fields. Tool School closes top-level object bodies by default and requires base64 for binary inputs. Those choices can reject examples an API server would accept. Inspect the [input rules](openapi.md) and the source before treating an example mismatch as an API defect.
 
 Use `python3 -m tool_school catalog runs/interop/vercel.json --check --json` to see the affected operations and field paths. Add `--fail-on-warning` for a release check that treats unresolved assumptions as failures.
 
