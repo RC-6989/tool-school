@@ -17,7 +17,7 @@ git diff --exit-code -- examples/github
 python3 -S -m tool_school diff runs/github/2022-11-28.json runs/github/2026-03-10.json --all --json > runs/github/report.json
 ```
 
-The last command exits **1**. Tool School 0.3.0 checked all 1,307 operation IDs and found six breaking input changes. Five fields disappeared. The sixth change narrows each repository ID in a list from a string or integer to an integer. The previous version of Tool School missed that change because it could not validate a regular expression elsewhere in the request.
+The last command exits **1**. Tool School 0.4.0 checked all 1,307 operation IDs and found six breaking input changes. Five fields disappeared. The sixth change narrows each repository ID in a list from a string or integer to an integer. Version 0.2.0 missed that change because it could not validate a regular expression elsewhere in the request.
 
 | Operation | Input change |
 | --- | --- |

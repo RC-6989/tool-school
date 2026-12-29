@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tool-school"
-version = "0.3.0"
+version = "0.4.0"
 description = "Generate agent tools from OpenAPI, check API migrations and validate recorded calls"
 readme = "README.md"
 requires-python = ">=3.9"

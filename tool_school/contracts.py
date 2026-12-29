@@ -61,6 +61,10 @@ def _identity(value, path, depth=0):
     return type(value), value
 
 
+class LocalRef(dict):
+    """A guarded reference emitted by the OpenAPI resolver, never parsed from raw JSON."""
+
+
 def normalize(schema: dict) -> dict:
     """Compile a dereferenced schema for request validation and provider export."""
     return _normalize(schema, "", 0)
@@ -149,6 +153,8 @@ def _bounds(schema, out, kind, path):
 def _normalize(schema, path, depth):
     _check(depth <= 64, path, "schema nesting too deep")
     _check(isinstance(schema, dict) and all(isinstance(k, str) for k in schema), path, "expected schema")
+    if isinstance(schema, LocalRef):
+        return dict(schema)
     kind = schema.get("type")
     nullable = schema.get("nullable", False)
     _check(type(nullable) is bool, _child(path, "nullable"), "expected boolean")
@@ -234,22 +240,43 @@ def _normalize(schema, path, depth):
     return out
 
 
-def validate(schema, value) -> None:
+def validate(schema, value, *, definitions=None) -> None:
     """Validate JSON against normalized input. Errors use pointers and omit values."""
     _identity(value, "")
-    _validate(schema, value, "")
-
-
-def _matches(schema, value, path):
+    if definitions is None:
+        definitions = schema.get("$defs", {})
     try:
-        _validate(schema, value, path)
+        _validate(schema, value, "", (definitions, [100000], set()))
+    except RecursionError:
+        raise ValueError("validation depth exceeded") from None
+
+
+def _matches(schema, value, path, state):
+    try:
+        _validate(schema, value, path, state)
         return True
     except _Mismatch:
         return False
 
 
-def _validate(schema, value, path):
+def _validate(schema, value, path, state):
+    definitions, remaining, active = state
+    remaining[0] -= 1
+    if remaining[0] < 0:
+        raise ValueError("schema validation work limit")
     _check(schema is not False, path, "read-only property")
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        if not ref.startswith("#/$defs/") or ref[8:] not in definitions:
+            raise ValueError("unresolved schema reference")
+        edge = ref, path
+        if edge in active:
+            raise ValueError("non-consuming reference cycle")
+        active.add(edge)
+        try:
+            return _validate(definitions[ref[8:]], value, path, state)
+        finally:
+            active.remove(edge)
     actual = _TYPES[type(value)]
     if "type" in schema:
         _check(actual in _types(schema), path, "expected " + str(schema["type"]))
@@ -259,16 +286,16 @@ def _validate(schema, value, path):
     if "const" in schema:
         _check(_identity(value, path) == _identity(schema["const"], path), path, "unexpected constant")
     if "not" in schema:
-        _check(not _matches(schema["not"], value, path), path, "matched forbidden schema")
+        _check(not _matches(schema["not"], value, path, state), path, "matched forbidden schema")
     for branch in schema.get("allOf", []):
-        _validate(branch, value, path)
+        _validate(branch, value, path, state)
     for key in ("oneOf", "anyOf"):
         if key in schema:
             candidates = [b for b in schema[key] if actual in _types(b)]
             if len(candidates) == 1:
-                _validate(candidates[0], value, path)
+                _validate(candidates[0], value, path, state)
             else:
-                hits = sum(_matches(b, value, path) for b in candidates)
+                hits = sum(_matches(b, value, path, state) for b in candidates)
                 _check(hits == 1 if key == "oneOf" else hits > 0, path, "failed " + key)
     if actual in _BOUNDS:
         low, high = _BOUNDS[actual]
@@ -293,7 +320,7 @@ def _validate(schema, value, path):
             _check(len({_identity(v, path) for v in value}) == len(value), path, "duplicate items")
         if "items" in schema:
             for i, member in enumerate(value):
-                _validate(schema["items"], member, _child(path, i))
+                _validate(schema["items"], member, _child(path, i), state)
     elif actual == "object":
         props = schema.get("properties", {})
         extra = schema.get("additionalProperties", True)
@@ -303,4 +330,4 @@ def _validate(schema, value, path):
             sub = props.get(key, extra)
             if sub is not True:
                 _check(key in props or sub is not False, _child(path, key), "unexpected property")
-                _validate(sub, value[key], _child(path, key))
+                _validate(sub, value[key], _child(path, key), state)

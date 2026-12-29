@@ -192,3 +192,26 @@ class CLITest(unittest.TestCase):
         self.assertEqual(examples["failures"][0]["example"], "bad")
         self.cli("catalog", spec, "--examples", code=2)
         self.cli("catalog", OLD, "--check", "--examples", code=1)
+
+    def test_native_definition_validation(self):
+        tools = self.write("tools", [{"name": "read", "inputSchema": {"type": "object",
+                            "required": ["id"], "properties": {"id": {"type": "integer"}}}}])
+        row = {"id": "case-1", "calls": [{"name": "read", "arguments": {"id": 3}}]}
+        calls = self.write("calls", row)
+        self.cli("validate", tools, calls, "--definitions")
+        row["calls"][0]["arguments"]["id"] = True
+        self.assertIn("/id", self.cli("validate", tools, self.write("bad", row), "--definitions", code=1))
+        self.cli("validate", tools, calls, "--definitions", "-o", "read", code=2)
+
+    def test_warning_gate_across_commands(self):
+        schema = {"type": "array", "maximum": 3}
+        op = {"operationId": "post", "requestBody": {"content": {"application/json": {"schema": schema}}}}
+        spec = self.write("spec", {"openapi": "3.0.3", "paths": {"/": {"post": op}}})
+        strict = "--fail-on-warning"
+        result = json.loads(self.cli("catalog", spec, "--check", "--json", strict, code=1))
+        self.assertEqual(result["compiled"], 1)
+        self.assertIn("post", result["warnings"])
+        self.assertEqual(self.cli("build", spec, "-o", "post", strict, code=1), "")
+        self.cli("diff", spec, spec, "--all", strict, code=1)
+        calls = self.write("calls", {"id": "1", "calls": [{"name": "post", "arguments": {"body": []}}]})
+        self.cli("validate", spec, calls, "-o", "post", strict, code=1)

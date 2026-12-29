@@ -1,8 +1,10 @@
 """Offline API contract commands. Exit 1 for failed gates, 2 for invalid usage."""
 import json
+import sys
+from hashlib import sha256
 from pathlib import Path
 
-from . import compat, contracts, openapi, traces
+from . import Toolset, compat, contracts, evaluation, openapi, traces
 
 
 def add_parsers(subs):
@@ -10,10 +12,12 @@ def add_parsers(subs):
         ("catalog", "list operation IDs and routes in an OpenAPI JSON document"),
         ("build", "generate tool definitions from selected OpenAPI operations"),
         ("diff", "check for breaking changes to selected tools between API versions"),
-        ("validate", "validate recorded tool calls against selected OpenAPI operations"),
+        ("validate", "validate recorded calls against OpenAPI operations or a native tool array"),
     ):
         parser = subs.add_parser(name, help=help_text, description=help_text)
         parser.add_argument("spec", type=Path)
+        parser.add_argument("--fail-on-warning", action="store_true",
+                            help="exit 1 on schema diagnostics, suppress build output")
         if name == "catalog":
             parser.add_argument("--examples", action="store_true",
                                 help="also validate inline request body examples (requires --check)")
@@ -26,6 +30,9 @@ def add_parsers(subs):
             parser.add_argument("recordings", type=Path)
         if name != "catalog":
             options = parser.add_mutually_exclusive_group(required=True)
+            if name == "validate":
+                options.add_argument("--definitions", action="store_true",
+                                     help="read a JSON array of native tool definitions instead of OpenAPI")
             if name == "diff":
                 options.add_argument("--all", action="store_true", help="audit all operations, report unsupported inputs")
             options.add_argument("-o", "--operation", action="append",
@@ -39,6 +46,16 @@ def add_parsers(subs):
 
 def _print(value):
     print(json.dumps(value, indent=2, sort_keys=True, allow_nan=False))
+
+
+def _warnings(tools):
+    return {name: tool["warnings"] for name, tool in tools.items() if tool.get("warnings")}
+
+
+def _show(warnings):
+    for key, entries in warnings.items():
+        for entry in entries:
+            print("WARN", json.dumps(key), json.dumps(entry["path"]), entry["reason"], file=sys.stderr)
 
 
 def _diff(args, spec):
@@ -67,12 +84,16 @@ def _diff(args, spec):
     for name in sorted(old.keys() & new.keys()):
         if old[name]["operationId"] != new[name]["operationId"]:
             changes.append(dict(tool=name, reason="operation_replaced", path="", breaking=True))
+    warnings = {"current": _warnings(old), "proposed": _warnings(new)}
+    blocked = args.fail_on_warning and any(warnings.values())
     count = sum(c["breaking"] for c in changes)
     impact = _assess(traces.load(args.calls), new, old) if args.calls else None
     if args.json:
-        _print(dict(version=1, impact=impact, current=spec.digest, proposed=proposed.digest, changes=changes,
+        _print(dict(version=1, warnings=warnings, impact=impact, current=spec.digest, proposed=proposed.digest, changes=changes,
                     operations=sorted(selected), checked=checked, unsupported=skipped, breaking=count))
     else:
+        for side, issues in warnings.items():
+            _show({side + "/" + name: value for name, value in issues.items()})
         for change in changes:
             label = "BREAK" if change["breaking"] else "INFO"
             print(label, change["tool"], json.dumps(change["path"]), change["reason"])
@@ -82,14 +103,17 @@ def _diff(args, spec):
             print(f"{len(skipped)} unsupported operations (use --json for details)")
         if impact:
             _render_calls(impact)
-    return 2 if skipped else int(count > 0 or bool(impact and not impact["passed"]))
+    return 2 if skipped else int(blocked or count > 0 or bool(impact and not impact["passed"]))
 
 
 def _error(tools, call):
-    if call["name"] not in tools:
-        return "unknown tool"
     try:
-        contracts.validate(tools[call["name"]]["parameters"], call["arguments"])
+        if isinstance(tools, Toolset):
+            tools.validate(call["name"], call["arguments"])
+        elif call["name"] not in tools:
+            return "unknown tool"
+        else:
+            contracts.validate(tools[call["name"]]["parameters"], call["arguments"])
     except ValueError as exc:
         return str(exc)
     return None
@@ -133,19 +157,30 @@ def _render_calls(result):
         print("no calls to validate")
 
 
-def _validate(args, spec, tools):
+def _validate(args, digest, tools):
     result = _assess(traces.load(args.recordings), tools)
-    result.update(version=1, operations=sorted(args.operation), spec=spec.digest)
+    result["warnings"] = tools.warnings if isinstance(tools, Toolset) else _warnings(tools)
+    if args.fail_on_warning and result["warnings"]:
+        result["passed"] = False
+    result.update(version=1, operations=sorted(args.operation or tools.names), spec=digest)
     if args.json:
         _print(result)
     else:
+        _show(result["warnings"])
         _render_calls(result)
     return int(not result["passed"])
 
 
 def run(args):
+    if args.command == "validate" and args.definitions:
+        raw = args.spec.read_bytes()
+        entries = json.loads(raw.decode("utf8"), object_pairs_hook=evaluation._unique,
+                             parse_float=evaluation._finite, parse_constant=evaluation._finite)
+        return _validate(args, sha256(raw).hexdigest(), Toolset(entries))
     spec = openapi.load(args.spec)
     if args.command == "catalog":
+        if args.fail_on_warning and not args.check:
+            raise ValueError("--fail-on-warning requires --check")
         if args.examples and not args.check:
             raise ValueError("--examples requires --check")
         if args.check:
@@ -155,6 +190,7 @@ def run(args):
                 _print(report)
             else:
                 print(f"{report['compiled']}/{report['total']} operations compiled")
+                _show(report["warnings"])
                 for key, problem in report["unsupported"].items():
                     print(json.dumps(key), json.dumps(problem))
                 if examples:
@@ -163,6 +199,8 @@ def run(args):
                         print(json.dumps(failure))
             if report["unsupported"]:
                 return 2
+            if args.fail_on_warning and report["warnings"]:
+                return 1
             return int(bool(examples and (examples["failures"] or not examples["checked"])))
         rows = [dict(operationId=k, method=m, path=p) for k, (m, p, _, _) in sorted(spec.operations.items())]
         if args.json:
@@ -175,6 +213,10 @@ def run(args):
         return _diff(args, spec)
     tools = openapi.compile_tools(spec, args.operation)
     if args.command == "build":
+        warnings = _warnings(tools)
+        _show(warnings)
+        if warnings and args.fail_on_warning:
+            return 1
         _print(tools if args.format == "contract" else openapi.definitions(tools, args.format))
         return 0
-    return _validate(args, spec, tools)
+    return _validate(args, spec.digest, tools)

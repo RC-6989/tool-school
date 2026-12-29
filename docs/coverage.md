@@ -1,23 +1,31 @@
 # Checks against public OpenAPI documents
 
-Tool School 0.3.0 compiled the input schema for each operation in six documents. For each supported operation, the [verification script](../scripts/check_specs.py) generated all four tool formats and checked that the JSON could be written and read without changes. It also validated inline request body examples and exercised nine pairs of accepted and rejected inputs. All nine pairs behaved as expected.
+Tool School 0.4.0 compiled **100% of operations in each of the five tested APIs**. The two GitHub rows use different versions of the same API. The [verification script](../scripts/check_specs.py) generated all four output formats, serialized every definition to JSON, parsed it again and loaded each tool into the Python validator.
 
-| API document | Operations compiled | Inline body examples accepted |
-| --- | ---: | ---: |
-| GitHub 2022-11-28 | 1,307 / 1,307 | 440 / 455 |
-| GitHub 2026-03-10 | 1,307 / 1,307 | 439 / 455 |
-| Stripe 2026-09-30.endive | 612 / 612 | None supplied at the checked location |
-| National Weather Service 3.15.0 | 71 / 71 | None supplied at the checked location |
-| Vercel | 549 / 554 | 5 / 5 |
-| Cloudflare | 4,106 / 4,159 | 189 / 196 |
+| Specification | Operations compiled | Operations with warnings | Input pairs passed | Inline body examples accepted |
+| --- | ---: | ---: | ---: | ---: |
+| GitHub 2022-11-28 | 1,307 / 1,307 | 0 | 1 / 1 | 440 / 455 |
+| GitHub 2026-03-10 | 1,307 / 1,307 | 0 | 1 / 1 | 439 / 455 |
+| Stripe 2026-09-30.endive | 612 / 612 | 0 | 2 / 2 | None supplied at checked location |
+| National Weather Service 3.15.0 | 71 / 71 | 0 | 3 / 3 | None supplied at checked location |
+| Vercel | 554 / 554 | 5 | 6 / 6 | 5 / 5 |
+| Cloudflare | 4,159 / 4,159 | 27 | 54 / 54 | 189 / 196 |
 
-The checks run locally. They do not measure server behavior, provider acceptance of the schemas or a model’s ability to call the tools. The input pairs are deliberately constructed tests. They include numeric precision and feature flags in weather requests, Stripe payment amounts and metadata, Cloudflare pagination, Vercel project identifiers, and GitHub Markdown and binary bodies.
+An operation counts as compiled when Tool School generates its input contract. Each input pair tests one accepted request and one rejected request. All 67 pairs ran against the original contracts and again after reloading each format. They include every one of the 58 operations excluded in version 0.3.0. These are constructed regression cases, separate from vendor-supplied examples.
+
+The tests run offline after obtaining the documents. They measure local compilation and validation. They do not establish that every possible input works, that a live model provider accepts each schema, or that the remote services execute the calls successfully.
+
+## Where the coverage changed
+
+- [Recursive cases](../scripts/recursive_cases.py) cover 29 Cloudflare operations. Nested filters, conditions, metadata and field definitions can refer back to their own schemas. Tool School retains those links and checks nested values. Where an API permits arbitrary JSON, the negative case exercises a constrained field in the surrounding request.
+- [Constraint cases](../scripts/constraint_cases.py) cover 24 other Cloudflare operations and five Vercel operations. They exercise array limits, object requirements, type checks and contradictory alternatives. Warnings can also arise in operations that compiled in earlier versions.
+- Some published schemas leave fields underspecified or put limits on the wrong type. Review the [normalization rules](openapi.md#schema-warnings) before relying on these inputs. In particular, Vercel’s DNS creation operation has valid alternatives alongside three impossible alternatives. SRV, TXT and HTTPS branches require a field their own closed schemas prohibit. Those branches still reject calls. A successful operation count does not imply every variant works.
 
 ## Investigate a mismatch
 
 A document can compile and still contain examples that fail its generated contract. GitHub’s newer team-creation example includes `permission` even though the field is absent from the request schema. Other cases involve placeholder uploads, extra fields and overlapping alternatives. Tool School closes top-level object bodies by default and requires base64 for binary inputs. Those choices can reject examples an API server would accept. Inspect the [input rules](openapi.md) and the source before treating an example mismatch as an API defect.
 
-For Vercel, five operations failed because of contradictory enum types, fields required outside a closed object’s declared properties, or bounds on the wrong type. For Cloudflare, 29 operations exceeded the supported reference model and 24 had incompatible constraints or required properties. Select a supported subset with `-o` for a deployment. Review failed operations individually before using them.
+Use `python3 -m tool_school catalog runs/interop/vercel.json --check --json` to see the affected operations and field paths. Add `--fail-on-warning` for a release check that treats unresolved assumptions as failures.
 
 ## Reproduce
 
@@ -36,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/cloudflare/api-schemas/af8642a19274
 python3 -S -m scripts.check_specs runs/interop
 ```
 
-The script prints counts and hashes and fails on unexpected behavior in the paired input checks or serialization. It reports coverage gaps and example mismatches without treating them as script errors. For a strict CI gate use `python3 -m tool_school catalog runs/interop/stripe.json --check`. For detailed example failures use `python3 -m tool_school catalog runs/interop/2026-03-10.json --check --examples --json` (expected exit 1).
+The script prints counts and hashes. It fails on an uncompiled operation, a serialization or reload error, or an unexpected result in a paired input check. It reports inline example mismatches separately. For a strict CI gate use `python3 -m tool_school catalog runs/interop/stripe.json --check`. For detailed example failures use `python3 -m tool_school catalog runs/interop/2026-03-10.json --check --examples --json` (expected exit 1).
 
 ### SHA-256 of the measured files
 

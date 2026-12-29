@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-from tool_school import contracts, openapi
+from scripts import constraint_cases, recursive_cases
+from tool_school import Toolset, contracts, openapi
 
 # Deliberately constructed contract tests, not recorded model or server responses.
 CASES = {
@@ -39,23 +40,45 @@ CASES = {
 }
 
 
+for operation, pair in constraint_cases.CASES.items():
+    service = "vercel" if operation in {
+        "createRecord", "updateAccessGroupProject", "createAiGatewayByokCredential",
+        "createSharedEnvVariable", "deleteSharedEnvVariable",
+    } else "cloudflare"
+    CASES[service].append((operation, *pair))
+CASES["cloudflare"].extend((k, *v) for k, v in recursive_cases.CASES.items())
+
+
 def exercise(path):
     spec = openapi.load(path)
     results = openapi.audit(spec, examples=True)
+    if results["unsupported"]:
+        raise AssertionError(f"{path.name}: incomplete coverage: {list(results['unsupported'])}")
     for operation, accepted, rejected in CASES[path.stem]:
         tool = next(iter(openapi.compile_tools(spec, [operation]).values()))
         contracts.validate(tool["parameters"], accepted)
         try:
             contracts.validate(tool["parameters"], rejected)
-        except ValueError:
+        except contracts._Mismatch:
             continue
         raise AssertionError(f"{operation}: invalid input accepted")
     # Check every supported operation through all output encoders and a JSON round trip.
     tools = openapi.compile_tools(spec, list(results["supported"]))
     for target in ("chat", "responses", "anthropic", "mcp"):
         definitions = openapi.definitions(tools, target)
-        if len(definitions) != len(tools) or json.loads(json.dumps(definitions, allow_nan=False)) != definitions:
+        decoded = json.loads(json.dumps(definitions, allow_nan=False))
+        if len(definitions) != len(tools) or decoded != definitions:
             raise AssertionError(f"{path.name}: failed {target} serialization")
+        # Re-import every schema, then run both sides of each contract test.
+        registry = Toolset(decoded)
+        for operation, valid, invalid in CASES[path.stem]:
+            name = results["supported"][operation]
+            registry.validate(name, valid)
+            try:
+                registry.validate(name, invalid)
+            except contracts._Mismatch:
+                continue
+            raise AssertionError(f"{operation}: invalid input accepted after {target} round trip")
     results["input_pairs"] = len(CASES[path.stem])
     return results
 
@@ -69,4 +92,5 @@ if __name__ == "__main__":
         examples = report["examples"]
         print(f"{name:14}  {report['compiled']}/{report['total']} compiled   "
               f"{examples['passed']}/{examples['checked']} inline examples matched   "
+              f"{len(report['warnings'])} operations with warnings   "
               f"{report['input_pairs']} input pair(s) passed   {report['sha256']}")

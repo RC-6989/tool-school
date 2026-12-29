@@ -41,7 +41,7 @@ def _structure(node):
     for key, value in node.items():
         if key in ("title", "description", "format", "default"):
             continue
-        if key == "properties":
+        if key in ("properties", "$defs"):
             value = {name: _structure(field) for name, field in value.items()}
         elif key in ("items", "not", "additionalProperties"):
             value = _structure(value)
@@ -122,6 +122,11 @@ def _constraints(old, new, path, emit):
         if old is not new:
             emit(path, "read_only_changed", new is False)
         return
+    if old.get("$ref") != new.get("$ref"):
+        emit(path, "reference_changed", True)
+    if "$defs" in old or "$defs" in new:
+        if _structure({"$defs": old.get("$defs", {})}) != _structure({"$defs": new.get("$defs", {})}):
+            emit(path, "recursive_definition_changed", True)
     if _identity(old.get("default")) != _identity(new.get("default")) or (
         ("default" in old) != ("default" in new)
     ):

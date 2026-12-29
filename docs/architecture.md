@@ -2,6 +2,8 @@
 
 ## API contracts
 
+[Toolset](integration.md) is the application entry point. It accepts native function descriptors or selected OpenAPI operations. [Schema diagnostics](../tool_school/diagnose.py) record conservative interpretations of inconsistent specifications. Recursive input types use local definitions and finite validation budgets. The application controls dispatch.
+
 `openapi.load` indexes operations in a local JSON document. `compile_tools` resolves selected input references and groups arguments by location. `contracts.normalize` defines the validation subset. The provider renderers and the migration checker both consume the resulting name-indexed contracts.
 
 - [api_cli.py](../tool_school/api_cli.py) coordinates discovery, builds, migration checks and validation. [compat.py](../tool_school/compat.py) compares the two contracts recursively.

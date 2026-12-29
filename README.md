@@ -1,8 +1,8 @@
 # Tool School
 
-Tool School generates AI tool definitions from OpenAPI and checks whether an API update will break the calls an assistant makes. It runs locally with Python 3.9+ and the standard library.
+Tool School is a Python library and CLI for teams building AI agents. It turns OpenAPI endpoints into tool definitions, validates the calls an agent proposes and checks whether an API upgrade would break existing integrations.
 
-An API team can change a request field without touching the code that describes it to a model. Tool School lets the team generate those definitions from the API itself, check the proposed change in CI and identify which recorded calls need updating. It never sends a request to the service.
+Use it before dispatching a tool call or in CI when an API, prompt or model changes. It runs locally with Python 3.9+ and the standard library. No credentials or inference are required.
 
 [OpenAPI support](docs/openapi.md) · [Recorded calls](docs/recordings.md) · [API coverage](docs/coverage.md) · [Contributing](CONTRIBUTING.md)
 
@@ -33,7 +33,7 @@ python3 -m tool_school catalog openapi.json --check --examples --json > audit.js
 
 The first command lists operations that cannot be compiled and explains why. The second also validates request examples embedded in the specification. A mismatch can reveal stale documentation before anyone copies it into an integration.
 
-Tool School compared **all 1,307 operations** in [two GitHub API versions](examples/github/README.md) and found six breaking input changes. It also compiled 612/612 Stripe, 71/71 National Weather Service, 549/554 Vercel and 4,106/4,159 Cloudflare operations. [Coverage and reproduction instructions](docs/coverage.md) explain what passed, what remains unsupported and how the generated tools were tested locally.
+The [coverage check](docs/coverage.md) compiled every operation in the tested GitHub, Stripe, National Weather Service, Vercel and Cloudflare specifications. It found [six breaking changes across two GitHub versions](examples/github/README.md). Review warnings separately. For example, a spec can require a key without describing what its value should contain. Add `--fail-on-warning` to block those builds in CI.
 
 ## Generate tools for an assistant
 
@@ -47,23 +47,36 @@ python3 -m tool_school build "$spec" -o repos/get --format responses > tools.jso
 
 `tools.json` contains the array for the OpenAI Responses API’s `tools` parameter. The generated `repos_get` function requires `path.owner` and `path.repo`. Repeat `-o` for more functions. Choose `chat`, `anthropic` or `mcp` for other clients, or `contract` to keep the HTTP method and path template alongside each schema.
 
-To use the same definitions in Python, load the file from an application with Tool School on its import path.
+## Check calls inside an agent
+
+Create a `Toolset` once at startup. The same allowlist supplies the model’s tool definitions and checks its response before your application runs a handler.
 
 ```python
-from pathlib import Path
-from tool_school import contracts, openapi
+from tool_school import Toolset
 
-spec = openapi.load(Path("examples/github/2026-03-10.json"))
-tools = openapi.compile_tools(spec, ["repos/get"])
-definitions = openapi.definitions(tools, "anthropic")
+tools = Toolset.from_openapi(
+    "examples/github/2026-03-10.json", ["repos/get"], fail_on_warning=True
+)
+definitions = tools.definitions("responses")
 
-def check_call(name, arguments):
-    if name not in tools:
-        raise ValueError("Unknown tool")
-    contracts.validate(tools[name]["parameters"], arguments)
+def checked_calls(response):
+    return tools.validate_response(response.model_dump(mode="json"), max_calls=1)
 ```
 
-The application controls authorization and execution. Tool School checks the inputs. [Supported schemas and limitations](docs/openapi.md) include local references, JSON request bodies, nested objects, arrays and unions.
+Already have tool definitions? Pass an array of OpenAI, Anthropic or MCP function descriptors directly to `Toolset`. There is no OpenAPI conversion step.
+
+```python
+import json
+from tool_school import Toolset
+
+with open("tools.json", encoding="utf-8") as source:
+    tools = Toolset(json.load(source))
+
+def check_call(name, arguments):
+    tools.validate(name, arguments)
+```
+
+An unknown name or invalid argument raises `ValueError`. A response containing several calls passes only when every call passes. No tool runs during validation. The application still handles permissions, user intent and dispatch. See [Python integration](docs/integration.md) for response formats, batching and error handling.
 
 ## Check a release in CI
 
@@ -76,12 +89,13 @@ python3 -m tool_school diff current.json proposed.json -o repos/get -o teams/cre
 | Exit | Meaning |
 | --- | --- |
 | 0 | All selected operations passed |
-| 1 | A breaking change or failed call check needs attention |
+| 1 | Breaking change, failed check or warning blocked by policy |
 | 2 | Input error or incomplete coverage. With `--all`, inspect `unsupported` in the JSON report |
 
 If you have [saved responses](docs/recordings.md), add `--calls calls.jsonl` to the diff to see which previously valid calls would fail. You can also validate a single run or compare proposed calls against reviewed answers.
 
 ```sh
+python3 -m tool_school validate tools.json calls.jsonl --definitions
 python3 -m tool_school validate proposed.json calls.jsonl -o repos/get -o teams/create
 python3 -m tool_school compare reviewed.jsonl candidate.jsonl --baseline previous.jsonl \
   --json results/check.json --junit results/check.xml

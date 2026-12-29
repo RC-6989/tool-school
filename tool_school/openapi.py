@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from urllib.parse import unquote
 
-from . import contracts, data, evaluation
+from . import contracts, data, diagnose, evaluation
 
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 
@@ -47,27 +47,39 @@ def load(path):
     return Spec(doc, ops, sha256(raw).hexdigest())
 
 
-def _resolve(doc, node, budget, chain=()):
-    """Expand input schemas only. Never fetch URLs, read files or follow cycles."""
+def _resolve(doc, node, budget, chain=(), *, definitions=None, descent=0):
+    """Inline acyclic references. Keep guarded back edges as local JSON Schema references."""
     budget[0] -= 1
     require(budget[0] >= 0 and len(chain) <= 48, "input reference expansion limit")
     if isinstance(node, dict):
         if "$ref" in node and isinstance(node["$ref"], str):
             ref = node["$ref"]
             require(node.keys() <= {"$ref", "description", "summary"}, "reference siblings unsupported")
-            require(ref.startswith("#/") and ref not in chain, "external or recursive reference")
+            require(ref.startswith("#/"), "external reference")
+            # Reference labels depend on the source pointer, never on traversal order.
+            label = "schema_" + sha256(ref.encode()).hexdigest()[:20]
+            prior = dict(chain).get(ref)
+            if prior is not None:
+                require(definitions is not None and descent > prior, "non-consuming reference cycle")
+                definitions.setdefault(label, None)
+                return contracts.LocalRef({"$ref": "#/$defs/" + label})
             target = doc
             for token in unquote(ref[2:], errors="strict").split("/"):
                 token = token.replace("~1", "/").replace("~0", "~")
                 require(isinstance(target, dict) and token in target, "unresolved local reference")
                 target = target[token]
-            resolved = _resolve(doc, target, budget, chain + (ref,))
+            resolved = _resolve(doc, target, budget, chain + ((ref, descent),),
+                                definitions=definitions, descent=descent)
+            if definitions is not None and label in definitions:
+                definitions[label] = resolved
             if "description" in node and isinstance(resolved, dict):
                 return dict(resolved, description=node["description"])
             return resolved
-        return {k: _resolve(doc, v, budget, chain) for k, v in node.items()}
+        return {k: _resolve(doc, v, budget, chain, definitions=definitions,
+                            descent=descent + (k in ("items", "properties", "additionalProperties")))
+                for k, v in node.items()}
     if isinstance(node, list):
-        return [_resolve(doc, v, budget, chain) for v in node]
+        return [_resolve(doc, v, budget, chain, definitions=definitions, descent=descent) for v in node]
     return node
 
 
@@ -82,7 +94,7 @@ def _add(schema, name, field, required):
         schema["required"].append(name)
 
 
-def _body(content):
+def _body(content, notes):
     # Choose a single deterministic representation for the generated function.
     order = ("application/json", "application/x-www-form-urlencoded", "multipart/form-data",
              "text/plain", "application/octet-stream", "application/x-tar",
@@ -102,13 +114,15 @@ def _body(content):
     # A request listing only object properties implies an object in OpenAPI 3.0.
     if "type" not in schema and "properties" in schema:
         schema = dict(schema, type="object")
+    schema = diagnose.prepare(schema, notes, "/body")
     composite = schema.keys() & {"oneOf", "anyOf", "allOf"}
-    if schema.get("type") == "object" and ("properties" in schema or not composite):
+    if schema.get("type") == "object" and not composite:
         schema = {"additionalProperties": False, **schema}
     return name, contracts.normalize(schema)
 
 
-def _inputs(doc, item, op, path):
+def _inputs(doc, item, op, path, notes):
+    definitions = {}
     budget = [50000]
     parameters = {}
     for scope in (item, op):
@@ -116,7 +130,7 @@ def _inputs(doc, item, op, path):
         params = scope.get("parameters", [])
         require(isinstance(params, list), "expected parameters array")
         for param in params:
-            p = _resolve(doc, param, budget)
+            p = _resolve(doc, param, budget, definitions=definitions)
             require(isinstance(p, dict), "invalid parameter")
             location, name = p.get("in"), p.get("name")
             require(location in ("path", "query", "header"), "unsupported parameter location")
@@ -134,7 +148,7 @@ def _inputs(doc, item, op, path):
         required = param.get("required", False)
         require(loc != "path" or required, "path parameters must be required")
         require("schema" in param and "content" not in param, "expected parameter schema")
-        field = contracts.normalize(param["schema"])
+        field = contracts.normalize(diagnose.prepare(param["schema"], notes, f"/{loc}/{name}"))
         if isinstance(param.get("description"), str):
             field["description"] = param["description"]
         _add(groups[loc], name, field, required)
@@ -145,10 +159,13 @@ def _inputs(doc, item, op, path):
             _add(result, loc, schema, bool(schema["required"]))
     media_type = None
     if "requestBody" in op:
-        body = _resolve(doc, op["requestBody"], budget)
+        body = _resolve(doc, op["requestBody"], budget, definitions=definitions)
         require(isinstance(body, dict) and isinstance(body.get("content"), dict), "invalid request body")
-        media_type, schema = _body(body["content"])
+        media_type, schema = _body(body["content"], notes)
         _add(result, "body", schema, body.get("required", False))
+    if definitions:
+        result["$defs"] = {label: contracts.normalize(diagnose.prepare(schema, notes, "/$defs/" + label))
+                           for label, schema in definitions.items()}
     return result, media_type
 
 
@@ -163,14 +180,17 @@ def compile_tools(spec, selected):
         if len(name) > 64:
             name = name[:51] + "_" + sha256(key.encode()).hexdigest()[:12]
         require(name not in tools, f"tool name collision for {name!r}")
+        notes = []
         try:
-            parameters, media_type = _inputs(spec.document, item, op, path)
+            parameters, media_type = _inputs(spec.document, item, op, path, notes)
         except ValueError as exc:
             raise ValueError(f"{key!r}: {exc}") from None
         summary = op.get("summary") or op.get("description") or f"{method} {path}"
         require(isinstance(summary, str), "invalid operation description")
         tools[name] = dict(method=method, path=path, operationId=key,
                            description=summary, parameters=parameters)
+        if notes:
+            tools[name]["warnings"] = notes
         if media_type:
             tools[name]["mediaType"] = media_type
     return tools
@@ -196,7 +216,7 @@ def _body_examples(spec, key, tool):
     if "mediaType" not in tool:
         return
     operation = spec.operations[key][-1]
-    body = _resolve(spec.document, operation["requestBody"], [50000])
+    body = _resolve(spec.document, operation["requestBody"], [50000], definitions={})
     media = body["content"][tool["mediaType"]]
     if "example" in media:
         yield "example", media["example"]
@@ -209,7 +229,7 @@ def _body_examples(spec, key, tool):
 
 def audit(spec, *, examples=False):
     """Compile every operation, identifying any collisions across the catalog."""
-    supported, unsupported = {}, {}
+    supported, unsupported, warnings = {}, {}, {}
     names = {}
     checked = 0
     failures = []
@@ -220,6 +240,8 @@ def audit(spec, *, examples=False):
             unsupported[key] = str(exc)
             continue
         name = next(iter(tool))
+        if tool[name].get("warnings"):
+            warnings[key] = tool[name]["warnings"]
         if name in names:
             previous = names[name]
             reason = f"tool name collision for {name!r}"
@@ -229,14 +251,15 @@ def audit(spec, *, examples=False):
             names[name] = key
             supported[key] = name
     result = dict(version=1, sha256=spec.digest, total=len(spec.operations), compiled=len(supported),
-                  supported=supported, unsupported=unsupported)
+                  supported=supported, unsupported=unsupported, warnings=warnings)
     if examples:
         for key, name in supported.items():
             tool = compile_tools(spec, [key])[name]
             for label, value in _body_examples(spec, key, tool):
                 checked += 1
                 try:
-                    contracts.validate(tool["parameters"]["properties"]["body"], value)
+                    contracts.validate(tool["parameters"]["properties"]["body"], value,
+                                       definitions=tool["parameters"].get("$defs"))
                 except ValueError as exc:
                     failures.append(dict(operationId=key, example=label, reason=str(exc)))
         result["examples"] = dict(checked=checked, passed=checked - len(failures), failures=failures)
