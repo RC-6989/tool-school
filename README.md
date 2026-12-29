@@ -4,11 +4,11 @@ Tool School generates AI tool definitions from OpenAPI and checks whether an API
 
 An API team can change a request field without touching the code that describes it to a model. Tool School lets the team generate those definitions from the API itself, check the proposed change in CI and identify which recorded calls need updating. It never sends a request to the service.
 
-[OpenAPI support](docs/openapi.md) · [Recorded calls](docs/recordings.md) · [GitHub API audit](examples/github/README.md) · [Contributing](CONTRIBUTING.md)
+[OpenAPI support](docs/openapi.md) · [Recorded calls](docs/recordings.md) · [API coverage](docs/coverage.md) · [Contributing](CONTRIBUTING.md)
 
 ## Check an API upgrade
 
-GitHub removed the `permission` field from the request to create a team. This check uses [two excerpts of GitHub’s REST API definitions](examples/github/), included in the repository. After cloning, all commands work offline.
+GitHub removed the `permission` field from team creation and stopped accepting string repository IDs when setting a Dependabot organization secret. This check uses [two excerpts of GitHub’s REST API definitions](examples/github/), included in the repository. After cloning, all commands work offline.
 
 ```sh
 git clone https://github.com/RC-6989/tool-school.git
@@ -17,13 +17,23 @@ python3 -m tool_school diff examples/github/2022-11-28.json examples/github/2026
 ```
 
 ```text
+BREAK dependabot_create-or-update-org-secret "/body/selected_repository_ids/0" branch_removed
 BREAK teams_create "/body/permission" property_removed
-2/2 operations checked, 1 breaking change
+3/3 operations checked, 2 breaking changes
 ```
 
-Exit code **1** flags a migration that needs attention. A caller that still supplies `body.permission` fails the new tool’s input check. The other operation, `repos/get`, passes unchanged.
+Exit **1** means at least one existing call could break. The two affected tools need different fixes. Remove `body.permission` from team creation and pass repository IDs as integers to Dependabot. The third operation, `repos/get`, is unchanged.
 
-Across the [two full specifications](examples/github/README.md), Tool School compared **1,222 of 1,307 operations** and identified five removed inputs. It reported the remaining 85 as unsupported. These counts measure schema coverage. The check makes no assumptions about how GitHub’s servers handle obsolete fields.
+## Check your API
+
+```sh
+python3 -m tool_school catalog openapi.json --check
+python3 -m tool_school catalog openapi.json --check --examples --json > audit.json
+```
+
+The first command lists operations that cannot be compiled and explains why. The second also validates request examples embedded in the specification. A mismatch can reveal stale documentation before anyone copies it into an integration.
+
+Tool School compared **all 1,307 operations** in [two GitHub API versions](examples/github/README.md) and found six breaking input changes. It also compiled 612/612 Stripe, 71/71 National Weather Service, 549/554 Vercel and 4,106/4,159 Cloudflare operations. [Coverage and reproduction instructions](docs/coverage.md) explain what passed, what remains unsupported and how the generated tools were tested locally.
 
 ## Generate tools for an assistant
 
@@ -81,7 +91,7 @@ The comparison matches cases by ID. A new failure blocks the change even if anot
 
 ## Setup and development
 
-Run from the checkout as shown above, or use `python3 -m pip install .` in a virtual environment for the `tool-school` command. Installing the package may fetch build tools. For a missing module error, run from the repository root with the same Python interpreter. For an unsupported operation, use `diff --all --json` to locate the constraint, then select only the operations your application needs.
+Run from the checkout as shown above, or use `python3 -m pip install .` in a virtual environment for the `tool-school` command. Installing the package may fetch build tools. For a missing module error, run from the repository root with the same Python interpreter. For an unsupported operation, use `catalog openapi.json --check --json` to locate the constraint, then select only the operations your application needs.
 
 ```sh
 python3 -m tool_school --help

@@ -132,3 +132,31 @@ class CompatibilityTests(unittest.TestCase):
             ("", "min_properties_changed", True), ("", "max_properties_changed", True)])
         self.assertEqual(self.changes(tight, loose), [
             ("", "min_properties_changed", False), ("", "max_properties_changed", False)])
+
+    def test_new_contract_constraints(self):
+        for key, value in [("uniqueItems", True), ("multipleOf", 2), ("pattern", "^ID"),
+                           ("exclusiveMinimum", 1), ("const", False), ("not", {"const": "bad"}),
+                           ("oneOf", [{"required": ["a"]}, {"required": ["b"]}]),
+                           ("allOf", [{"required": ["a"]}])]:
+            with self.subTest(key=key):
+                self.assertTrue(self.changes({}, {key: value})[0][2])
+                self.assertFalse(self.changes({key: value}, {})[0][2])
+        mapped = obj({}, extra={"type": "integer"})
+        self.assertTrue(self.changes(obj({}, extra=True), mapped)[0][2])
+        self.assertFalse(self.changes(mapped, obj({}, extra=True))[0][2])
+        self.assertTrue(self.changes(obj({"id": {"type": "string"}}), obj({"id": False}))[0][2])
+        before = catalog(type="object")
+        before["list"]["mediaType"] = "application/json"
+        after = deepcopy(before)
+        after["list"]["mediaType"] = "text/plain"
+        self.assertEqual(compare(before, after)[0]["reason"], "media_type_changed")
+
+    def test_documentation_and_union_siblings(self):
+        a = {"type": "object", "oneOf": [{"required": ["x"]}, {"required": ["y"]}]}
+        b = deepcopy(a)
+        b["oneOf"].reverse()
+        b["oneOf"][0]["description"] = "updated"
+        self.assertEqual(self.changes(a, b), [])
+        for key in ("oneOf", "anyOf"):
+            obj1 = {"type": "object", key: [{"required": ["x"]}, {"required": ["y"]}]}
+            self.assertTrue(self.changes(obj1, dict(obj1, required=["z"]))[0][2])

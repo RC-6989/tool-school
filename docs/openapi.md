@@ -6,11 +6,13 @@ Use a trusted local [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.3.html) or 
 
 ```sh
 api=examples/github/2026-03-10.json
-python3 -m tool_school catalog "$api" --json
+python3 -m tool_school catalog "$api" --check --json
 python3 -m tool_school build "$api" -o repos/get -o teams/create --format contract
 ```
 
-Catalog lists IDs, methods and paths, including operations whose inputs may be unsupported. Without an operation ID, use the quoted method and path from the catalog. Build requires an explicit selection. It rejects name collisions and unsupported selections before emitting any output.
+Catalog lists IDs, methods and paths, including operations whose inputs may be unsupported. Without an operation ID, use the quoted method and path from the catalog. Use `--check` to compile every operation and return the supported tool names, input digest and reasons for exclusions. Exit 2 indicates incomplete coverage. Add `--examples` to validate inline media-type examples against the generated body schemas. With complete coverage, a mismatch or zero examples exits 1. The check reads `example` and `examples.*.value` on the selected media type. It never fetches external examples. The report includes example labels and error paths, so treat it as private.
+
+Build requires an explicit selection. It rejects name collisions and unsupported selections before emitting any output.
 
 Tool names preserve ASCII letters, numbers, hyphens and underscores. Other runs of characters become one underscore. Longer names use a 51-character prefix, underscore and 12 hex characters of the original ID’s SHA-256. The contract maps each name back to its original ID, HTTP method and path template.
 
@@ -26,12 +28,14 @@ All provider formats emit an array. OpenAI definitions set `strict: false` to pr
 
 ## Input rules
 
-- Tool arguments are grouped by location under `path`, `query` and `body`. Empty parameter groups are omitted. Required parameters make their group required. An operation parameter overrides the path-level declaration of the same name and location.
-- Path and query groups reject undeclared fields. JSON request bodies use `application/json`. Top-level object bodies default to closed unless `additionalProperties` is explicit. Nested objects default to open. Header and cookie parameters are unsupported. Keep authentication outside model inputs.
-- The compiler resolves local object references with a depth and expansion budget. External references, recursive references, reference siblings and path item references are rejected. There is no network or filesystem reference loader.
-- Types include string, integer, number, boolean, object and array. The validator supports enums, required properties, boolean `additionalProperties`, inclusive numeric bounds, string lengths, array item schemas, item and property counts, nullable types, `anyOf` and type-disjoint `oneOf`. It treats integer syntax strictly. An integral float cannot satisfy an integer field. Floating-point values use Python binary64 precision.
-- Descriptions, titles, formats and defaults are annotations. Tool School neither validates formats nor fills defaults. Unsupported constraints include regular expressions, `allOf`, overlapping `oneOf`, conditional schemas and schema-valued `additionalProperties`. The compiler rejects unsupported schema constraints instead of deleting them.
-- The check covers input structure and routes. It cannot predict serialization details, permission changes, server defaults, response compatibility or a model’s interpretation of documentation. Only process trusted specifications of reasonable size.
+- Arguments are grouped under `path`, `query`, `header` and `body`. Required parameters make the corresponding group required. An operation parameter overrides the path-level declaration of the same name and location. Cookie parameters and common credential headers are rejected. Keep credentials outside model inputs.
+- The contract’s `mediaType` specifies the chosen request representation. JSON takes priority, then URL-encoded forms, multipart, plain text, binary, tar, JSON Lines and other supported text or +json types. Forms use logical fields. The caller handles wire encoding. Text uses strings and binary fields take base64. Tool School never opens a filename or reads an upload. Missing body schemas impose no value constraint.
+- Path, query and header groups reject undeclared fields. A top-level object body defaults to closed unless the spec explicitly permits extra fields. Composite bodies without declared properties retain branch rules. Nested objects default to open. A map may provide a schema for each extra value. Read-only object properties are prohibited on input and excluded from required fields. A read-only annotation on a standalone parameter does not remove that parameter.
+- Validation checks types, enums, constants, required fields, inclusive and exclusive bounds, multiples, string lengths, unique arrays and size limits. Integer syntax is strict. Decimal numbers use Python binary64 precision. `multipleOf` uses exact ratios of the resulting decimal strings.
+- All `allOf` branches must pass, at least one `anyOf` branch must pass and exactly one `oneOf` branch must pass. Sibling constraints still apply. Type-disjoint alternatives can use `anyOf` without changing the result. `not` excludes matching inputs. Discriminator metadata does not override branch validation.
+- [Pattern matching](../tool_school/patterns.py) supports a bounded subset of regular expressions including classes, groups, alternation, repetition, lookahead and single-literal negative lookbehind. Flags, backreferences and most lookbehind are unsupported. Limits are 512 pattern characters, 32 group levels, 4,096 for explicit repeat bounds, 65,536 input characters and two million position visits. Unsupported syntax and work limits produce errors.
+- The compiler resolves local object references within a depth and expansion budget. External or recursive references, path item references and constraint siblings on references are rejected. Descriptions and summaries may accompany a reference. There is no external reference loader.
+- Descriptions, titles, defaults and most formats are annotations. Tool School checks input structure and routes. It cannot predict permission changes, server defaults, response compatibility or how a model interprets descriptions. Use trusted specifications. [Coverage measurements](coverage.md) list known exceptions.
 
 ## Migration policy
 
@@ -40,7 +44,7 @@ python3 -m tool_school diff examples/github/2022-11-28.json examples/github/2026
   -o repos/get --json
 ```
 
-Use the current version first. Removed tools, route changes, new required fields, closed-field removals and tighter constraints are breaking. Default changes are advisory. Local constraint comparisons can flag a change masked by another constraint. A JSON Pointer identifies the field, with `/0` representing an array element and the empty string representing the whole input.
+Use the current version first. Removed tools, route or media type changes, new required fields, closed-field removals and tighter constraints are breaking. Default changes are advisory. Complex composition, multiple and pattern changes are flagged conservatively for review. Local comparisons can flag a change masked by another constraint. A JSON Pointer identifies the field, with `/0` representing an array element and the empty string representing the whole input.
 
 Use `--all` for discovery. The report includes exact input hashes, coverage, changes and unsupported operation IDs. Incomplete coverage exits 2 even if other operations have breaking changes. With explicit selection an unsupported input is a command error. A missing ID on one side represents an addition or removal. An ID absent from both documents is an error.
 

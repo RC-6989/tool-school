@@ -14,6 +14,11 @@ def add_parsers(subs):
     ):
         parser = subs.add_parser(name, help=help_text, description=help_text)
         parser.add_argument("spec", type=Path)
+        if name == "catalog":
+            parser.add_argument("--examples", action="store_true",
+                                help="also validate inline request body examples (requires --check)")
+            parser.add_argument("--check", action="store_true",
+                                help="compile every operation and report coverage without writing tools")
         if name == "diff":
             parser.add_argument("proposed", type=Path)
             parser.add_argument("--calls", type=Path, help="check recorded calls against both versions")
@@ -141,6 +146,24 @@ def _validate(args, spec, tools):
 def run(args):
     spec = openapi.load(args.spec)
     if args.command == "catalog":
+        if args.examples and not args.check:
+            raise ValueError("--examples requires --check")
+        if args.check:
+            report = openapi.audit(spec, examples=args.examples)
+            examples = report.get("examples")
+            if args.json:
+                _print(report)
+            else:
+                print(f"{report['compiled']}/{report['total']} operations compiled")
+                for key, problem in report["unsupported"].items():
+                    print(json.dumps(key), json.dumps(problem))
+                if examples:
+                    print(f"{examples['passed']}/{examples['checked']} inline body examples passed")
+                    for failure in examples["failures"]:
+                        print(json.dumps(failure))
+            if report["unsupported"]:
+                return 2
+            return int(bool(examples and (examples["failures"] or not examples["checked"])))
         rows = [dict(operationId=k, method=m, path=p) for k, (m, p, _, _) in sorted(spec.operations.items())]
         if args.json:
             _print(rows)

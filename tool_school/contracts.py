@@ -1,14 +1,12 @@
-"""Closed set of validation keywords for dereferenced OpenAPI 3.0/3.1 schemas.
+"""Normalize and validate request schemas. No network or external schema loader."""
 
-Each node declares a type or a union, optionally nullable. Support enum, inclusive
-numeric bounds, string lengths, homogeneous arrays with item-count bounds,
-and objects with property counts, properties, required and boolean additionalProperties.
-Title, description, default and format are annotations. Drop examples and
-vendor extensions. Reject unknown constraints, references and overlapping oneOf.
-"""
-
+import base64
+import binascii
 import math
 from copy import deepcopy
+from fractions import Fraction
+
+from . import patterns
 
 _BOUNDS = {
     "string": ("minLength", "maxLength"),
@@ -19,22 +17,30 @@ _BOUNDS = {
 }
 _FIELDS = {
     "object": {"properties", "required", "additionalProperties"},
-    "array": {"items"},
-    "string": set(), "boolean": set(), "integer": set(), "number": set(), "null": set(),
+    "array": {"items", "uniqueItems"},
+    "string": {"pattern"}, "boolean": set(), "null": set(),
+    "integer": {"multipleOf", "exclusiveMinimum", "exclusiveMaximum"},
+    "number": {"multipleOf", "exclusiveMinimum", "exclusiveMaximum"},
 }
 _TYPES = {str: "string", bool: "boolean", int: "integer", float: "number",
           list: "array", dict: "object", type(None): "null"}
 _ANNOTATIONS = ("title", "description", "format")
-_COMMON = {"type", "nullable", "enum", "default", "example", "examples", "deprecated", *_ANNOTATIONS}
+_COMBINATORS = ("allOf", "oneOf", "anyOf")
+_COMMON = {"$schema", "errorMessage", "contentEncoding", "not", "const", "discriminator", "readOnly", "writeOnly", *_COMBINATORS,
+           "type", "nullable", "enum", "default", "example", "examples", "deprecated", *_ANNOTATIONS}
 
 
 def _child(path, key):
     return path + "/" + str(key).replace("~", "~0").replace("/", "~1")
 
 
+class _Mismatch(ValueError):
+    """Ordinary validation failure, distinct from exhaustion of a matcher budget."""
+
+
 def _check(ok, path, reason):
     if not ok:
-        raise ValueError((path or '""') + ": " + reason)
+        raise _Mismatch((path or '""') + ": " + reason)
 
 
 def _number(value):
@@ -56,46 +62,88 @@ def _identity(value, path, depth=0):
 
 
 def normalize(schema: dict) -> dict:
-    """Return a new schema. Nullable permits null only if enum also allows it.
-
-    Array items must be specified. Objects are open by default. Requiring a
-    property outside the declared set is supported only for open objects.
-    Disjoint oneOf and ordinary anyOf become anyOf. For oneOf the type
-    sets alone must establish exclusivity, including integer within number.
-    """
+    """Compile a dereferenced schema for request validation and provider export."""
     return _normalize(schema, "", 0)
 
 
 def _types(schema):
-    if "anyOf" in schema:
-        return set().union(*(_types(branch) for branch in schema["anyOf"]))
-    kind = schema["type"]
-    kinds = set(kind) if isinstance(kind, list) else {kind}
-    if "number" in kinds:
-        kinds.add("integer")
-    return kinds
+    if schema is False:
+        return set()
+    if "type" in schema:
+        kind = schema["type"]
+        kinds = set(kind) if isinstance(kind, list) else {kind}
+        if "number" in kinds:
+            kinds.add("integer")
+        return kinds
+    for key in ("oneOf", "anyOf"):
+        if key in schema:
+            return set().union(*(_types(branch) for branch in schema[key]))
+    return set(_TYPES.values())
 
 
-def _union(schema, key, path, depth):
-    for field in schema:
-        _check(field == key or field in _COMMON - {"type", "enum"} or field.startswith("x-"),
-               _child(path, field), "unsupported union sibling")
-    prefix = _child(path, key)
-    choices = schema[key]
-    _check(isinstance(choices, list) and choices, prefix, "expected nonempty schema array")
-    branches = []
+def _disjoint(branches):
     seen = set()
-    for index, choice in enumerate(choices):
-        location = _child(prefix, index)
-        branch = _normalize(choice, location, depth + 1)
+    for branch in branches:
         kinds = _types(branch)
-        _check(key != "oneOf" or seen.isdisjoint(kinds), location, "overlapping oneOf types")
+        if seen & kinds:
+            return False
         seen.update(kinds)
-        branches.append(branch)
-    null = {"type": "null"}
-    if schema.get("nullable") and null not in branches:
-        branches.append(null)
-    return branches
+    return True
+
+
+def _object(schema, out, path, depth):
+    props = schema.get("properties", {})
+    required = schema.get("required", [])
+    extra = schema.get("additionalProperties", True)
+    _check(isinstance(props, dict) and all(isinstance(k, str) for k in props),
+           _child(path, "properties"), "expected property map")
+    _check(isinstance(required, list) and all(isinstance(k, str) for k in required)
+           and len(set(required)) == len(required), _child(path, "required"), "invalid required properties")
+    if isinstance(extra, dict):
+        extra = _normalize(extra, _child(path, "additionalProperties"), depth + 1)
+    _check(isinstance(extra, (dict, bool)), _child(path, "additionalProperties"), "invalid map schema")
+    fields = {}
+    read_only = set()
+    for name, field in props.items():
+        location = _child(_child(path, "properties"), name)
+        # readOnly applies to object properties, not to standalone path parameters.
+        if isinstance(field, dict) and field.get("readOnly") is True:
+            read_only.add(name)
+            fields[name] = False
+        elif field is False:
+            _check(name not in required, location, "required property is forbidden")
+            fields[name] = False
+        else:
+            fields[name] = _normalize(field, location, depth + 1)
+    required = [key for key in required if key not in read_only]
+    _check(extra is not False or set(required) <= props.keys(),
+           _child(path, "required"), "undeclared required property in closed object")
+    out.update(properties=fields, required=required, additionalProperties=extra)
+
+
+def _bounds(schema, out, kind, path):
+    low, high = _BOUNDS[kind]
+    for key in (low, high):
+        if key in schema:
+            v = schema[key]
+            valid = _number(v) if low == "minimum" else type(v) is int and v >= 0
+            _check(valid, _child(path, key), "invalid bound")
+            out[key] = v
+    _check(low not in out or high not in out or out[low] <= out[high], path, "inconsistent bounds")
+    if kind in ("number", "integer"):
+        for key in ("minimum", "maximum"):
+            exclusive = "exclusive" + key.capitalize()
+            v = schema.get(exclusive, False)
+            if v is True:  # OpenAPI 3.0 uses a flag on the corresponding inclusive bound.
+                _check(key in out, path, "missing bound for " + exclusive)
+                out[exclusive] = out.pop(key)
+            elif v is not False:
+                _check(_number(v), path, "invalid " + exclusive)
+                out[exclusive] = v
+        if "multipleOf" in schema:
+            step = schema["multipleOf"]
+            _check(_number(step) and step > 0, path, "invalid multipleOf")
+            out["multipleOf"] = step
 
 
 def _normalize(schema, path, depth):
@@ -104,56 +152,66 @@ def _normalize(schema, path, depth):
     kind = schema.get("type")
     nullable = schema.get("nullable", False)
     _check(type(nullable) is bool, _child(path, "nullable"), "expected boolean")
-    out = {}
-    for key in _ANNOTATIONS:
-        if key in schema:
-            _check(isinstance(schema[key], str), _child(path, key), "expected string annotation")
-            out[key] = schema[key]
-    if "default" in schema:
-        _identity(schema["default"], _child(path, "default"))
-        out["default"] = deepcopy(schema["default"])
-    for key in ("oneOf", "anyOf"):
-        if key in schema:
-            out["anyOf"] = _union(schema, key, path, depth)
-            return out
     if isinstance(kind, list):
         _check(len(kind) == 2 and kind.count("null") == 1 and "nullable" not in schema,
                _child(path, "type"), "unsupported type union")
         kind = next(k for k in kind if k != "null")
         nullable = True
+    _check("type" not in schema or isinstance(kind, str) and kind in _FIELDS, path, "unsupported type")
+    if kind is None:
+        # A required-only branch constrains an enclosing object. Preserve its
+        # conditional semantics rather than inventing a type for every fragment.
+        kinds = set(_FIELDS)
+    else:
+        kinds = {kind}
     allowed = _COMMON.copy()
-    if isinstance(kind, str) and kind in _FIELDS:
-        allowed.update(_FIELDS[kind], _BOUNDS.get(kind, ()))
+    for t in kinds:
+        allowed.update(_FIELDS[t], _BOUNDS.get(t, ()))
     for key in schema:
         _check(key in allowed or key.startswith("x-"), _child(path, key), "unsupported schema keyword")
-    _check(isinstance(kind, str) and kind in _FIELDS, _child(path, "type"), "missing or unsupported type")
-    out["type"] = [kind, "null"] if nullable and kind != "null" else kind
-    if kind in _BOUNDS:
-        low, high = _BOUNDS[kind]
-        for key in (low, high):
-            if key in schema:
-                v = schema[key]
-                valid = _number(v) if low == "minimum" else type(v) is int and v >= 0
-                _check(valid, _child(path, key), "invalid bound")
-                out[key] = v
-        _check(low not in out or high not in out or out[low] <= out[high], path, "inconsistent bounds")
-    if kind == "array":
-        out["items"] = _normalize(schema.get("items"), _child(path, "items"), depth + 1)
-    if kind == "object":
-        props = schema.get("properties", {})
-        required = schema.get("required", [])
-        extra = schema.get("additionalProperties", True)
-        _check(type(extra) is bool, _child(path, "additionalProperties"), "expected boolean")
-        _check(isinstance(props, dict) and all(isinstance(k, str) for k in props),
-               _child(path, "properties"), "expected property map")
-        _check(isinstance(required, list) and all(isinstance(k, str) for k in required)
-               and len(set(required)) == len(required) and (extra or set(required) <= props.keys()),
-               _child(path, "required"), "invalid required properties")
-        out["properties"] = {
-            k: _normalize(v, _child(_child(path, "properties"), k), depth + 1) for k, v in props.items()
-        }
-        out["required"] = list(required)
-        out["additionalProperties"] = extra
+    out = {}
+    for key in _ANNOTATIONS:
+        if key in schema:
+            _check(isinstance(schema[key], str), _child(path, key), "expected string annotation")
+            out[key] = schema[key]
+    if schema.get("format") == "binary" or "contentEncoding" in schema:
+        _check(schema.get("contentEncoding", "base64") == "base64" and kind == "string",
+               path, "unsupported binary encoding")
+        out["contentEncoding"] = "base64"
+    for key in ("readOnly", "writeOnly"):
+        _check(type(schema.get(key, False)) is bool, _child(path, key), "expected boolean")
+    for key in ("default", "const"):
+        if key in schema:
+            _identity(schema[key], _child(path, key))
+            out[key] = deepcopy(schema[key])
+    if kind:
+        out["type"] = [kind, "null"] if nullable and kind != "null" else kind
+    for t in sorted(kinds & _BOUNDS.keys()):
+        if t != "integer" or "number" not in kinds:
+            _bounds(schema, out, t, path)
+    if kind == "object" or schema.keys() & _FIELDS["object"]:
+        _object(schema, out, path, depth)
+    if kind == "array" or "items" in schema:
+        out["items"] = _normalize(schema.get("items", {}), _child(path, "items"), depth + 1)
+    if "uniqueItems" in schema:
+        _check(type(schema["uniqueItems"]) is bool, path, "invalid uniqueItems")
+        out["uniqueItems"] = schema["uniqueItems"]
+    if "pattern" in schema:
+        _check(isinstance(schema["pattern"], str), path, "expected a string pattern")
+        patterns.validate_pattern(schema["pattern"])
+        out["pattern"] = schema["pattern"]
+    if "not" in schema:
+        out["not"] = _normalize(schema["not"], _child(path, "not"), depth + 1)
+    for key in _COMBINATORS:
+        if key not in schema:
+            continue
+        choices = schema[key]
+        prefix = _child(path, key)
+        _check(isinstance(choices, list) and choices, prefix, "expected nonempty schema array")
+        branches = [_normalize(b, _child(prefix, i), depth + 1) for i, b in enumerate(choices)]
+        if key == "oneOf" and "anyOf" not in schema and _disjoint(branches):
+            key = "anyOf"
+        out[key] = branches
     if "enum" in schema:
         options = schema["enum"]
         prefix = _child(path, "enum")
@@ -161,61 +219,88 @@ def _normalize(schema, path, depth):
         seen = set()
         for i, option in enumerate(options):
             location = _child(prefix, i)
-            key = _identity(option, location)
-            _check(key not in seen, location, "duplicate enum member")
-            _validate(out, option, location)
-            seen.add(key)
+            identity = _identity(option, location)
+            _check(identity not in seen, location, "duplicate enum member")
+            if kind:
+                _check(_TYPES[type(option)] in _types(out), location, "enum type mismatch")
+            seen.add(identity)
         out["enum"] = deepcopy(options)
+    if nullable and kind is None and schema.keys() & set(_COMBINATORS):
+        if set(out) - {*_ANNOTATIONS, "default"} == {"anyOf"}:
+            if {"type": "null"} not in out["anyOf"]:
+                out["anyOf"].append({"type": "null"})
+        else:
+            out = {"anyOf": [out, {"type": "null"}]}
     return out
 
 
 def validate(schema, value) -> None:
-    """Validate a value against a normalized schema. Errors use RFC 6901 paths.
-
-    The empty root pointer is printed as "". No argument values are printed.
-    Integer means a Python int, excluding booleans and integral floats.
-    """
+    """Validate JSON against normalized input. Errors use pointers and omit values."""
     _identity(value, "")
     _validate(schema, value, "")
 
 
+def _matches(schema, value, path):
+    try:
+        _validate(schema, value, path)
+        return True
+    except _Mismatch:
+        return False
+
+
 def _validate(schema, value, path):
+    _check(schema is not False, path, "read-only property")
     actual = _TYPES[type(value)]
-    if "anyOf" in schema:
-        matches = [branch for branch in schema["anyOf"] if actual in _types(branch)]
-        if len(matches) == 1:
-            return _validate(matches[0], value, path)
-        for branch in matches:
-            try:
-                return _validate(branch, value, path)
-            except ValueError:
-                continue
-        raise ValueError((path or '""') + ": no matching anyOf branch")
-    kind = schema["type"]
-    nullable = isinstance(kind, list)
-    if nullable:
-        kind = kind[0]
+    if "type" in schema:
+        _check(actual in _types(schema), path, "expected " + str(schema["type"]))
     if "enum" in schema:
-        key = _identity(value, path)
-        _check(any(key == _identity(v, path) for v in schema["enum"]), path, "outside enum")
-    if nullable and value is None:
-        return
-    valid = _number(value) if kind == "number" else actual == kind
-    _check(valid, path, "expected " + kind)
-    if kind in _BOUNDS:
-        low, high = _BOUNDS[kind]
+        identity = _identity(value, path)
+        _check(any(identity == _identity(v, path) for v in schema["enum"]), path, "outside enum")
+    if "const" in schema:
+        _check(_identity(value, path) == _identity(schema["const"], path), path, "unexpected constant")
+    if "not" in schema:
+        _check(not _matches(schema["not"], value, path), path, "matched forbidden schema")
+    for branch in schema.get("allOf", []):
+        _validate(branch, value, path)
+    for key in ("oneOf", "anyOf"):
+        if key in schema:
+            candidates = [b for b in schema[key] if actual in _types(b)]
+            if len(candidates) == 1:
+                _validate(candidates[0], value, path)
+            else:
+                hits = sum(_matches(b, value, path) for b in candidates)
+                _check(hits == 1 if key == "oneOf" else hits > 0, path, "failed " + key)
+    if actual in _BOUNDS:
+        low, high = _BOUNDS[actual]
         size = value if low == "minimum" else len(value)
         _check(low not in schema or size >= schema[low], path, "below " + low)
         _check(high not in schema or size <= schema[high], path, "above " + high)
-    if kind == "array":
-        for i, member in enumerate(value):
-            _validate(schema["items"], member, _child(path, i))
-    elif kind == "object":
+    if actual in ("integer", "number"):
+        for key, direction in (("exclusiveMinimum", 1), ("exclusiveMaximum", -1)):
+            _check(key not in schema or direction * value > direction * schema[key], path, "failed " + key)
+        if "multipleOf" in schema:
+            _check(Fraction(str(value)) % Fraction(str(schema["multipleOf"])) == 0, path, "failed multipleOf")
+    elif actual == "string":
+        if "pattern" in schema:
+            _check(patterns.matches(schema["pattern"], value), path, "pattern mismatch")
+        if "contentEncoding" in schema:
+            try:
+                base64.b64decode(value, validate=True)
+            except (binascii.Error, ValueError):
+                raise _Mismatch(path + ": expected base64") from None
+    elif actual == "array":
+        if schema.get("uniqueItems"):
+            _check(len({_identity(v, path) for v in value}) == len(value), path, "duplicate items")
+        if "items" in schema:
+            for i, member in enumerate(value):
+                _validate(schema["items"], member, _child(path, i))
+    elif actual == "object":
         props = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
         for key in schema.get("required", []):
             _check(key in value, _child(path, key), "missing required property")
         for key in sorted(value):
-            if key in props:
-                _validate(props[key], value[key], _child(path, key))
-            else:
-                _check(schema.get("additionalProperties", True), _child(path, key), "unexpected property")
+            sub = props.get(key, extra)
+            if sub is not True:
+                _check(key in props or sub is not False, _child(path, key), "unexpected property")
+                _validate(sub, value[key], _child(path, key))

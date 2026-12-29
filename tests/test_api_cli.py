@@ -45,7 +45,7 @@ class CLITest(unittest.TestCase):
         self.assertIn("unknown operation", self.cli("build", NEW, "-o", "nope", code=2))
 
     def test_deployed_input_migration(self):
-        self.assertIn("2/2 operations checked, 1 breaking change", self.cli("diff", OLD, NEW, "--all", code=1))
+        self.assertIn("3/3 operations checked, 2 breaking changes", self.cli("diff", OLD, NEW, "--all", code=1))
         self.cli("diff", OLD, NEW, "-o", "repos/get")
         self.cli("diff", NEW, OLD, "--all")
         export = self.write("calls", {"id": "1", "calls": [call("pull")]},
@@ -53,7 +53,7 @@ class CLITest(unittest.TestCase):
         result = self.cli("diff", OLD, NEW, "--all", "--calls", export, "--json", code=1)
         self.assertNotIn("invalid-private", result)
         report = json.loads(result)
-        self.assertEqual(report["changes"][0]["path"], "/body/permission")
+        self.assertEqual(report["changes"][1]["path"], "/body/permission")
         impact = report["impact"]
         self.assertEqual([impact[k] for k in ("records", "calls", "previously_valid", "newly_invalid")],
                          [3, 2, 1, 1])
@@ -78,6 +78,9 @@ class CLITest(unittest.TestCase):
                  "/b": {"get": {"operationId": "read_items"}}}
         doc = self.write("spec", {"openapi": "3.1.0", "paths": paths})
         self.cli("build", doc, "-o", "read/items", "-o", "read_items", code=2)
+        report = json.loads(self.cli("catalog", doc, "--check", "--json", code=2))
+        self.assertEqual(report["compiled"], 0)
+        self.assertEqual(len(report["unsupported"]), 2)
         result = json.loads(self.cli("build", doc, "-o", "read/items"))[0]["parameters"]
         self.assertEqual(result["required"], ["query"])
         self.assertEqual(result["properties"]["query"]["properties"]["q"]["type"], "integer")
@@ -138,3 +141,54 @@ class CLITest(unittest.TestCase):
         alias.symlink_to(ref)
         self.cli("compare", ref, ref, "--json", alias, code=2)
         self.assertEqual(json.loads(ref.read_text()), row)
+
+    def test_previous_coverage_gap(self):
+        self.assertIn("3/3 operations compiled", self.cli("catalog", OLD, "--check"))
+        name = "dependabot/create-or-update-org-secret"
+        args = {"path": {"org": "test", "secret_name": "TEST"},
+                "body": {"visibility": "selected", "selected_repository_ids": ["123"]}}
+        row = {"id": "case-1", "calls": [{"name": name.replace("/", "_"), "arguments": args}]}
+        file = self.write("calls", row)
+        self.cli("validate", OLD, file, "-o", name)
+        result = json.loads(self.cli("diff", OLD, NEW, "-o", name, "--calls", file, "--json", code=1))
+        self.assertEqual(result["impact"]["newly_invalid"], 1)
+        self.assertEqual(result["changes"][0]["reason"], "branch_removed")
+        args["body"]["selected_repository_ids"] = [123]
+        self.cli("validate", NEW, self.write("calls", row), "-o", name)
+
+    def test_media_types_and_parameter_annotations(self):
+        for media, schema, valid, invalid in [
+            ("text/plain", {"type": "string"}, "markdown", 7),
+            ("application/octet-stream", {"type": "string", "format": "binary"}, "YWJj", "%"),
+            ("application/x-www-form-urlencoded", {"type": "object", "properties": {"id": {"type": "integer"}}},
+             {"id": 8}, {"id": "8"}),
+            ("multipart/form-data", {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}},
+             {"file": "YWJj"}, {"file": "?"}),
+        ]:
+            params = [{"in": "path", "name": "key", "required": True,
+                       "schema": {"type": "integer", "readOnly": True}},
+                      {"in": "header", "name": "Feature-Flags", "schema": {"type": "string"}}]
+            op = {"operationId": "send", "parameters": params,
+                  "requestBody": {"required": True, "content": {media: {"schema": schema}}}}
+            doc = self.write("spec", {"openapi": "3.0.3", "paths": {"/{key}": {"post": op}}})
+            tool = json.loads(self.cli("build", doc, "-o", "send", "--format", "contract"))["send"]
+            self.assertEqual(tool["mediaType"], media)
+            for body, code in [(valid, 0), (invalid, 1)]:
+                args = {"path": {"key": 10}, "header": {"Feature-Flags": "flag"}, "body": body}
+                row = {"id": "test", "calls": [{"name": "send", "arguments": args}]}
+                self.cli("validate", doc, self.write("calls", row), "-o", "send", code=code)
+
+    def test_documented_examples_are_checked_without_exposing_values(self):
+        media = {"schema": {"type": "string", "pattern": "^a"}, "examples": {
+            "ok": {"value": "abc"}, "bad": {"value": "private-input"},
+            "external": {"externalValue": "https://example.org/"}}}
+        op = {"requestBody": {"content": {"text/plain": media}}}
+        spec = self.write("spec", {"openapi": "3.0.3", "paths": {"/notes": {"post": op}}})
+        result = self.cli("catalog", spec, "--check", "--examples", "--json", code=1)
+        self.assertNotIn("private-input", result)
+        examples = json.loads(result)["examples"]
+        self.assertEqual(examples["checked"], 2)
+        self.assertEqual(examples["passed"], 1)
+        self.assertEqual(examples["failures"][0]["example"], "bad")
+        self.cli("catalog", spec, "--examples", code=2)
+        self.cli("catalog", OLD, "--check", "--examples", code=1)

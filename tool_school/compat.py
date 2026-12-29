@@ -8,6 +8,9 @@ output schemas, and server-side behavior are outside this comparison.
 """
 
 
+from collections import Counter
+
+
 def _identity(value):
     """JSON equality for enums and defaults, distinguishing booleans from numbers."""
     if isinstance(value, dict):
@@ -30,9 +33,34 @@ def _accepted(types):
     return types | {"integer"} if "number" in types else types
 
 
+def _structure(node):
+    """Compare composite constraints without treating documentation or order as changes."""
+    if isinstance(node, bool):
+        return node
+    fields = {}
+    for key, value in node.items():
+        if key in ("title", "description", "format", "default"):
+            continue
+        if key == "properties":
+            value = {name: _structure(field) for name, field in value.items()}
+        elif key in ("items", "not", "additionalProperties"):
+            value = _structure(value)
+        elif key in ("oneOf", "allOf", "anyOf"):
+            # Preserve duplicates: two identical oneOf branches can invalidate a value.
+            value = frozenset(Counter(_structure(b) for b in value).items())
+        elif key == "required":
+            value = sorted(value)
+        fields[key] = value
+    return _identity(fields)
+
+
+def _pure_union(schema):
+    return "anyOf" in schema and schema.keys() <= {"anyOf", "title", "description", "default", "format"}
+
+
 def _branches(schema):
     """Flatten normalized unions, including nullable branches, without editing inputs."""
-    if "anyOf" in schema:
+    if _pure_union(schema):
         for branch in schema["anyOf"]:
             yield from _branches(branch)
         if schema.get("nullable"):
@@ -90,16 +118,29 @@ def _union(old, new, path, emit):
 
 
 def _constraints(old, new, path, emit):
+    if old is False or new is False:
+        if old is not new:
+            emit(path, "read_only_changed", new is False)
+        return
     if _identity(old.get("default")) != _identity(new.get("default")) or (
         ("default" in old) != ("default" in new)
     ):
         emit(path, "default_changed", False)
 
-    if "anyOf" in old or "anyOf" in new:
+    if _pure_union(old) or _pure_union(new):
         # Root defaults were compared above, independent of branch defaults.
         _union({k: v for k, v in old.items() if k != "default"},
                {k: v for k, v in new.items() if k != "default"}, path, emit)
         return
+    for key in ("oneOf", "allOf", "anyOf", "not"):
+        if key in old or key in new:
+            if _structure({key: old[key]} if key in old else {}) != _structure({key: new[key]} if key in new else {}):
+                emit(path, key + "_changed", key in new)
+    for key in ("pattern", "const", "multipleOf", "contentEncoding"):
+        if ((key in old) != (key in new) or _identity(old.get(key)) != _identity(new.get(key))):
+            emit(path, key + "_changed", key in new)
+    if old.get("uniqueItems", False) != new.get("uniqueItems", False):
+        emit(path, "unique_items_changed", new.get("uniqueItems", False))
     before, after = _types(old), _types(new)
     if _accepted(before) != _accepted(after):
         emit(path, "type_changed", not _accepted(before) <= _accepted(after))
@@ -122,6 +163,8 @@ def _constraints(old, new, path, emit):
     for kind, key, reason, fallback, lower in (
         ("integer", "minimum", "minimum_changed", -infinity, True),
         ("integer", "maximum", "maximum_changed", infinity, False),
+        ("integer", "exclusiveMinimum", "exclusive_minimum_changed", -infinity, True),
+        ("integer", "exclusiveMaximum", "exclusive_maximum_changed", infinity, False),
         ("string", "minLength", "min_length_changed", 0, True),
         ("string", "maxLength", "max_length_changed", infinity, False),
         ("object", "minProperties", "min_properties_changed", 0, True),
@@ -144,20 +187,27 @@ def _constraints(old, new, path, emit):
 def _fields(old, new, path, emit):
     opened = old.get("additionalProperties", True)
     new_open = new.get("additionalProperties", True)
-    if opened != new_open:
-        emit(path, "additional_properties_changed", not new_open)
+    if opened is False or new_open is False:
+        if opened is not new_open:
+            emit(path, "additional_properties_changed", new_open is False)
+    elif isinstance(opened, dict) or isinstance(new_open, dict):
+        _constraints({} if opened is True else opened, {} if new_open is True else new_open, path + "/*", emit)
     left, right = old.get("properties", {}), new.get("properties", {})
     required, now_required = set(old.get("required", [])), set(new.get("required", []))
     for key in sorted(left.keys() | right.keys() | required | now_required):
         child = path + "/" + key.replace("~", "~0").replace("/", "~1")
         if key in left and key not in right:
-            emit(child, "property_removed", not new_open)
+            emit(child, "property_removed", new_open is False and left[key] is not False)
+            if isinstance(new_open, dict):
+                _constraints(left[key], new_open, child, emit)
         if key in right and key not in left:
             # Previously open inputs could already contain this name with any value.
             if key in now_required and key not in required:
                 emit(child, "required_property_added", True)
                 continue
-            constrained = opened and bool(_types(right[key]) or "enum" in right[key] or "anyOf" in right[key])
+            constrained = opened is True and (right[key] is False or _structure(right[key]) != _structure({}))
+            if isinstance(opened, dict):
+                _constraints(opened, right[key], child, emit)
             emit(child, "optional_property_added", constrained)
         if key in now_required and key not in required:
             emit(child, "became_required", True)
@@ -187,5 +237,7 @@ def compare(old, new):
             left, right = old[tool], new[tool]
             if left["method"].upper() != right["method"].upper() or left["path"] != right["path"]:
                 emit("", "route_changed", True)
+            if left.get("mediaType") != right.get("mediaType") and left.get("mediaType") and right.get("mediaType"):
+                emit("/body", "media_type_changed", True)
             _constraints(left["parameters"], right["parameters"], "", emit)
     return changes

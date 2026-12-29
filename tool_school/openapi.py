@@ -54,14 +54,17 @@ def _resolve(doc, node, budget, chain=()):
     if isinstance(node, dict):
         if "$ref" in node and isinstance(node["$ref"], str):
             ref = node["$ref"]
-            require(len(node) == 1, "reference siblings unsupported")
+            require(node.keys() <= {"$ref", "description", "summary"}, "reference siblings unsupported")
             require(ref.startswith("#/") and ref not in chain, "external or recursive reference")
             target = doc
             for token in unquote(ref[2:], errors="strict").split("/"):
                 token = token.replace("~1", "/").replace("~0", "~")
                 require(isinstance(target, dict) and token in target, "unresolved local reference")
                 target = target[token]
-            return _resolve(doc, target, budget, chain + (ref,))
+            resolved = _resolve(doc, target, budget, chain + (ref,))
+            if "description" in node and isinstance(resolved, dict):
+                return dict(resolved, description=node["description"])
+            return resolved
         return {k: _resolve(doc, v, budget, chain) for k, v in node.items()}
     if isinstance(node, list):
         return [_resolve(doc, v, budget, chain) for v in node]
@@ -79,6 +82,32 @@ def _add(schema, name, field, required):
         schema["required"].append(name)
 
 
+def _body(content):
+    # Choose a single deterministic representation for the generated function.
+    order = ("application/json", "application/x-www-form-urlencoded", "multipart/form-data",
+             "text/plain", "application/octet-stream", "application/x-tar",
+             "application/jsonl", "application/x-ndjson")
+    choices = [m for m in content if m in order or m.endswith("+json") or m.startswith("text/")]
+    require(choices, "unsupported request media type")
+    name = min(choices, key=lambda m: (order.index(m) if m in order else len(order), m))
+    media = content[name]
+    require(isinstance(media, dict), "invalid request media type")
+    schema = media.get("schema", {})
+    require(isinstance(schema, dict), "invalid request body schema")
+    if name.startswith("text/") or name in ("application/octet-stream", "application/x-tar"):
+        require(schema.get("type", "string") == "string", "expected string media input")
+        schema = dict(schema, type="string")
+        if not name.startswith("text/"):
+            schema.setdefault("format", "binary")
+    # A request listing only object properties implies an object in OpenAPI 3.0.
+    if "type" not in schema and "properties" in schema:
+        schema = dict(schema, type="object")
+    composite = schema.keys() & {"oneOf", "anyOf", "allOf"}
+    if schema.get("type") == "object" and ("properties" in schema or not composite):
+        schema = {"additionalProperties": False, **schema}
+    return name, contracts.normalize(schema)
+
+
 def _inputs(doc, item, op, path):
     budget = [50000]
     parameters = {}
@@ -90,14 +119,17 @@ def _inputs(doc, item, op, path):
             p = _resolve(doc, param, budget)
             require(isinstance(p, dict), "invalid parameter")
             location, name = p.get("in"), p.get("name")
-            require(location in ("path", "query"), "only path and query parameters supported")
+            require(location in ("path", "query", "header"), "unsupported parameter location")
             require(isinstance(name, str) and name.strip(), "missing parameter name")
+            if location == "header":
+                require(name.lower() not in {"authorization", "cookie", "proxy-authorization", "x-api-key"},
+                        "keep credentials outside tool parameters")
             key = (location, name)
             require(key not in seen, "duplicate parameter")
             seen.add(key)
             parameters[key] = p
     result = _closed()
-    groups = {"path": _closed(), "query": _closed()}
+    groups = {name: _closed() for name in ("path", "query", "header")}
     for (loc, name), param in parameters.items():
         required = param.get("required", False)
         require(loc != "path" or required, "path parameters must be required")
@@ -111,17 +143,13 @@ def _inputs(doc, item, op, path):
     for loc, schema in groups.items():
         if schema["properties"]:
             _add(result, loc, schema, bool(schema["required"]))
+    media_type = None
     if "requestBody" in op:
         body = _resolve(doc, op["requestBody"], budget)
         require(isinstance(body, dict) and isinstance(body.get("content"), dict), "invalid request body")
-        media = body["content"].get("application/json")
-        require(isinstance(media, dict) and "schema" in media, "expected application/json schema")
-        schema = media["schema"]
-        if isinstance(schema, dict) and schema.get("type") == "object":
-            # Model-facing bodies accept documented fields unless explicitly open.
-            schema = {"additionalProperties": False, **schema}
-        _add(result, "body", contracts.normalize(schema), body.get("required", False))
-    return result
+        media_type, schema = _body(body["content"])
+        _add(result, "body", schema, body.get("required", False))
+    return result, media_type
 
 
 def compile_tools(spec, selected):
@@ -136,13 +164,15 @@ def compile_tools(spec, selected):
             name = name[:51] + "_" + sha256(key.encode()).hexdigest()[:12]
         require(name not in tools, f"tool name collision for {name!r}")
         try:
-            parameters = _inputs(spec.document, item, op, path)
+            parameters, media_type = _inputs(spec.document, item, op, path)
         except ValueError as exc:
             raise ValueError(f"{key!r}: {exc}") from None
         summary = op.get("summary") or op.get("description") or f"{method} {path}"
         require(isinstance(summary, str), "invalid operation description")
         tools[name] = dict(method=method, path=path, operationId=key,
                            description=summary, parameters=parameters)
+        if media_type:
+            tools[name]["mediaType"] = media_type
     return tools
 
 
@@ -158,4 +188,56 @@ def definitions(tools, target):
             result.append(dict(type="function", function=fn) if target == "chat" else dict(type="function", **fn))
         else:
             raise ValueError("unknown provider format")
+    return result
+
+
+def _body_examples(spec, key, tool):
+    """Inspect Media Type Object examples only. Do not follow externalValue."""
+    if "mediaType" not in tool:
+        return
+    operation = spec.operations[key][-1]
+    body = _resolve(spec.document, operation["requestBody"], [50000])
+    media = body["content"][tool["mediaType"]]
+    if "example" in media:
+        yield "example", media["example"]
+    items = media.get("examples", {})
+    require(isinstance(items, dict), "invalid examples object")
+    for name, item in items.items():
+        if isinstance(item, dict) and "value" in item:
+            yield name, item["value"]
+
+
+def audit(spec, *, examples=False):
+    """Compile every operation, identifying any collisions across the catalog."""
+    supported, unsupported = {}, {}
+    names = {}
+    checked = 0
+    failures = []
+    for key in sorted(spec.operations):
+        try:
+            tool = compile_tools(spec, [key])
+        except ValueError as exc:
+            unsupported[key] = str(exc)
+            continue
+        name = next(iter(tool))
+        if name in names:
+            previous = names[name]
+            reason = f"tool name collision for {name!r}"
+            unsupported[key] = unsupported[previous] = reason
+            supported.pop(previous, None)
+        else:
+            names[name] = key
+            supported[key] = name
+    result = dict(version=1, sha256=spec.digest, total=len(spec.operations), compiled=len(supported),
+                  supported=supported, unsupported=unsupported)
+    if examples:
+        for key, name in supported.items():
+            tool = compile_tools(spec, [key])[name]
+            for label, value in _body_examples(spec, key, tool):
+                checked += 1
+                try:
+                    contracts.validate(tool["parameters"]["properties"]["body"], value)
+                except ValueError as exc:
+                    failures.append(dict(operationId=key, example=label, reason=str(exc)))
+        result["examples"] = dict(checked=checked, passed=checked - len(failures), failures=failures)
     return result
